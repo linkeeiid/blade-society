@@ -25,7 +25,7 @@ blade-society/
 - **FIREBASE_DB_URL** — Realtime Database gratuite pour partager les réservations entre
   appareils. Sans ça, les réservations restent stockées localement (localStorage) par appareil.
 - **EMAILJS_*** — secours email (optionnel).
-- **BARBER_PASSWORD** — accès à l'« Espace barber » (par défaut `GiovanyBlade`).
+- **Mot de passe de l'« Espace barber »** — variable secrète `PLANNING_PW` du Worker Cloudflare (jamais dans le code).
   Bouton « // Espace barber » en bas de la section Réservation → liste des RDV, annulation.
 
 ## Notes

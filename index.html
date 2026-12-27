@@ -344,6 +344,10 @@
   .cal-cell:hover:not(.off):not(.blank):not(.sel){background:rgba(236,234,227,0.05)}
   .cal-cell.sel{background:var(--chrome);color:#0d0d0d;font-weight:700}
   .cal-cell.off{color:#3a3a36;cursor:not-allowed}
+  .cal-cell.full:not(.sel){color:var(--mut)}
+  .cal-cell.full:not(.sel)::before,.lg-full{background:repeating-linear-gradient(135deg,rgba(236,234,227,0.16) 0 1px,transparent 1px 6px)}
+  .cal-cell.full:not(.sel)::before{content:'';position:absolute;inset:0}
+  .legend i.lg-full{border:1px solid var(--line)}
   .cal-cell.blank{cursor:default;background:rgba(0,0,0,0.18)}
   .cal-cell.today:not(.sel)::after{content:'';position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:4px;height:4px;border-radius:50%;background:var(--solid)}
   .cal-cell .cdot{position:absolute;top:5px;right:5px;width:5px;height:5px;border-radius:50%;background:var(--solid)}
@@ -394,6 +398,19 @@
   .manage .ghost{display:block;width:100%}
   .manage .mng-cancel{border-color:#c75d5d;color:#c75d5d}
   .manage .mng-cancel:hover{background:#c75d5d;color:#fff}
+
+  /* LISTE D'ATTENTE */
+  .wait-box{border:var(--bw) solid var(--line);border-radius:var(--radius);padding:clamp(18px,3vw,26px);margin-bottom:26px;text-align:center}
+  .wait-box .wt{font-family:var(--display);font-size:clamp(22px,3vw,30px);line-height:1.05;text-transform:uppercase;margin-bottom:12px}
+  .wait-box p{font-family:'Space Mono',monospace;font-size:12.5px;line-height:1.7;color:var(--mut);margin:0 0 18px}
+  .wait-parts{display:grid;grid-template-columns:repeat(3,1fr);border-top:var(--bw) solid var(--line);border-left:var(--bw) solid var(--line);margin-bottom:26px}
+  .wait-parts .slot{min-height:48px;padding:12px 4px;font-size:12px}
+  .confirmed .big.offer-t{font-size:clamp(30px,6vw,52px);line-height:1.15}
+  .offer-until{font-family:'Space Mono',monospace;font-size:13px;line-height:1.7;color:var(--ink);margin:0 0 22px}
+  .confirmed .ghost{max-width:100%}
+  .cfm-acts.col{flex-direction:column}
+  .waiters{margin:22px 0 6px}
+  .waiters .aslot{grid-template-columns:26px 1fr auto}
 
   /* CONFIRMATION : date + heure bien visibles */
   .conf-when{display:flex;flex-direction:column;align-items:center;gap:4px;border:var(--bw) solid var(--line);
@@ -894,7 +911,7 @@ const CFG = {
   PUSH_ENDPOINT: 'https://blade-society-push.halimjeremy.workers.dev',   // Worker Cloudflare
 
   // ---- ESPACE BARBER ----
-  BARBER_PASSWORD: 'GiovanyBlade',
+  // Le mot de passe n'est PAS ici (ce fichier est public) : il est vérifié par le Worker (/login).
 };
 
 /* ============================================================
@@ -902,7 +919,7 @@ const CFG = {
    ============================================================ */
 const SHOW_PRICES = true;
 const LS_KEY = 'bladesociety_slots_v2';
-const LS_BARBER = 'bladesociety_barber_auth_v1';   // connexion barber persistante
+const LS_BARBER = 'bladesociety_barber_session_v2';   // jeton de session barber (remis par le Worker)
 const RL_MAX = 3, RL_WINDOW_MIN = 15;              // max 3 réservations / 15 min par appareil (anti-spam)
 // Créneaux de 45 min, 10h → 20h (la pause est gérée par Giovany via « Bloquer »)
 const TIMES  = ['11:00','11:45','12:30','13:15','14:00','14:45','15:30','16:15','17:00','17:45','18:30','19:15'];
@@ -1328,6 +1345,7 @@ const App = {
     adminPwInput:'', cmsUploading:false, cmsError:'', textEdit:null, textSaved:false, modifsOpen:false, planningOpen:false,
     historiqueOpen:false, history:null, historyLoading:false, historyFilter:'all',
     contacts:null, contactsAsk:false,
+    waitOpen:false, waitPart:'all', waitDone:null, otpFor:'book', myWaits:[], offer:null, waiters:null,
     barberPanel:null, bkName:'', bkPhone:'', bkEmail:'', bkService:null, bkDate:'', bkSlot:null, bkCustom:'', periodFrom:'', periodTo:'', dayActionsOpen:false, scheduleEdit:null,
   },
   MONTHS_AHEAD: 12,   // nombre de mois consultables vers l'avenir
@@ -1368,11 +1386,29 @@ const App = {
     }
     const all = this.local(); delete all[key]; localStorage.setItem(LS_KEY, JSON.stringify(all));
   },
+  /* Libère un créneau. S'il y a des inscrits en liste d'attente ce jour-là, le Worker le met de côté
+     et le leur propose ; sinon il redevient libre. Si le Worker ne répond pas, on libère quand même
+     (sauf si le créneau a déjà changé de main entre-temps). */
+  async releaseSlot(key, tok, offer){
+    let ok = false;
+    try {
+      const r = await fetch(this.cmsUrl('/wait/release'), { method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ key, tok: tok || '', offer: offer !== false, pw: this.state.barberAuthed ? this.barberToken() : '' }) });
+      const d = await r.json();
+      ok = r.ok && d.ok;
+    } catch(e){}
+    if (!ok){
+      const cur = (await this.fetchStore())[key];
+      if (cur && (!cur.hold || this.state.barberAuthed)) await this.delStore(key);
+    }
+    if (this.state.barberAuthed) this.loadWaiters(true);
+  },
   async refresh(){
     const bookings = await this.fetchStore();
     this.reconcileMine(bookings);
     this.set({ bookings });
     if (this.state.barberAuthed) this.loadContacts();
+    if (this.state.planningOpen) this.loadWaiters();
   },
   /* Giovany peut déplacer un RDV : sa clé change, mais pas son jeton.
      On resynchronise les RDV mémorisés sur cet appareil pour que « Mes rendez-vous »
@@ -1509,6 +1545,7 @@ const App = {
     rlt = rlt.filter(t => now - t < RL_WINDOW_MIN * 60000);
     if (rlt.length >= RL_MAX){ this.set({ error:'Trop de réservations depuis cet appareil. Réessayez dans un moment.' }); return; }
     // le numéro doit être vérifié par SMS (une seule fois par numéro)
+    this.state.otpFor = 'book';
     if (!this.isPhoneVerified(tel)){ await this.sendOtp(tel); return; }
     await this.doBook(svc, name, phone, tel, email, rlt, now);
   },
@@ -1530,7 +1567,7 @@ const App = {
     try {
       // on joint le créneau en attente : il apparaît dans le SMS du code
       const s = this.state;
-      const when = (s.selectedDate && s.selectedSlot)
+      const when = (s.otpFor === 'book' && s.selectedDate && s.selectedSlot)
         ? this.smsDate(s.selectedDate) + ' a ' + frTime(s.selectedSlot) : '';
       r = await fetch(CFG.PUSH_ENDPOINT.replace(/\/$/, '') + '/otp/send', {
         method:'POST', headers:{'Content-Type':'application/json'},
@@ -1550,6 +1587,7 @@ const App = {
   // le SMS n'a pas pu partir (service non configuré / panne) : on réserve quand même
   async otpBypass(tel){
     const s = this.state;
+    if (s.otpFor === 'wait') return this.joinWait(tel);
     const svc = SERVICES.find(x => x.no === s.selectedService);
     if (!svc){ this.set({ submitting:false }); return; }
     const now = Date.now();
@@ -1579,6 +1617,7 @@ const App = {
       return;
     }
     this.markPhoneVerified(s.otpTel);
+    this.state.waitProof = data.proof || '';
     this.set({ otpStep:false, otpCode:'', otpError:'' });
     await this.otpBypass(s.otpTel);   // le numéro est vérifié : on enregistre le RDV
   },
@@ -1665,7 +1704,7 @@ const App = {
   // le client annule lui-même un de ses rendez-vous (pris sur cet appareil)
   async cancelMine(key){
     const b = (this.state.myBookings || []).find(x => x.key === key);
-    await this.delStore(key);
+    await this.releaseSlot(key, (this.state.bookings[key] || {}).tok);
     this.removeContact(key);
     if (b && b.email){                       // même email d'annulation que depuis le lien de l'email
       const ctx = { name:b.name || '', email:b.email, phone:b.phone || '', service:b.service || '',
@@ -1732,6 +1771,233 @@ const App = {
     requestAnimationFrame(() => { go(); setTimeout(go, 140); });
   },
 
+  /* ---------------- liste d'attente ----------------
+     Un jour complet reste cliquable : le client s'inscrit, et le Worker lui envoie un SMS
+     quand un créneau se libère (lien ?w=code, valable quelques minutes puis au suivant). */
+  async waitApi(path, body){
+    try {
+      const r = await fetch(this.cmsUrl('/wait/' + path), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      return Object.assign({ status:r.status }, d, { ok: r.ok && !!d.ok });
+    } catch(e){ return { ok:false, status:0 }; }
+  },
+  clock(ms){
+    const p = new Date(ms).toLocaleTimeString('fr-FR', { timeZone:'Europe/Paris', hour:'2-digit', minute:'2-digit' });
+    return p.replace(':', 'h');
+  },
+  // complet = plus rien de libre, et au moins un vrai rendez-vous encore à venir
+  // (un jour entièrement bloqué par le salon n'est pas « complet » : il est fermé)
+  isFullDay(iso){
+    if (!CFG.PUSH_ENDPOINT || iso < parisTodayIso() || !this.isOpenDay(new Date(iso + 'T00:00:00'))) return false;
+    const b = this.state.bookings;
+    if (slotsForDate(iso).some(t => !slotTaken(iso, t, b) && slotStillOpen(iso, t))) return false;
+    return Object.keys(b).some(k => k.indexOf(iso + '_') === 0 && b[k] && (!b[k].blocked || b[k].hold) && slotStillOpen(iso, k.slice(11)));
+  },
+  myWaits(){ const iso = parisTodayIso(); return (this.state.myWaits || []).filter(w => w.date >= iso).sort((a, z) => a.date < z.date ? -1 : 1); },
+  waitOn(iso){ return this.myWaits().find(w => w.date === iso); },
+  storeWaits(list){
+    this.state.myWaits = list;
+    try { localStorage.setItem('bs_waits', JSON.stringify(list)); } catch(e){}
+  },
+  partLabel(p){ return p === 'am' ? 'matin' : p === 'pm' ? 'après-midi' : 'toute la journée'; },
+  async confirmWait(){
+    if (this.state.submitting) return;
+    const name  = this.fieldValue('name',  this.state.name);
+    const phone = this.fieldValue('phone', this.state.phone);
+    const email = this.fieldValue('email', this.state.email);
+    Object.assign(this.state, { name, phone, email, otpFor:'wait' });
+    if (!SERVICES.some(x => x.no === this.state.selectedService)){ this.set({ error:'Choisissez une prestation.' }); return; }
+    if (name.length < 2){ this.set({ error:'Indiquez votre nom.' }); return; }
+    const tel = normalizePhone(phone);
+    if (!tel){ this.set({ error:'Numéro de téléphone invalide — indiquez vos 10 chiffres (ex. 06 12 34 56 78).' }); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ this.set({ error:'Adresse email invalide.' }); return; }
+    if (this.isPhoneVerified(tel)) await this.joinWait(tel);
+    else await this.sendOtp(tel);          // puis verifyOtp -> otpBypass -> joinWait
+  },
+  async joinWait(tel, again){
+    const s = this.state, date = s.selectedDate;
+    const svc = SERVICES.find(x => x.no === s.selectedService);
+    if (!svc || !date){ this.set({ submitting:false }); return; }
+    this.set({ submitting:true, error:'', otpStep:false });
+    const r = await this.waitApi('join', { date, name:s.name.trim(), phone:tel, email:s.email.trim(), part:s.waitPart,
+      serviceNo:svc.no, service:svc.name, price:svc.price, proof:s.waitProof || '' });
+    if (r.status === 403 && !again && this.isPhoneVerified(tel)){   // vérifié il y a trop longtemps : on redemande un code
+      try { localStorage.removeItem('bs_verif_' + tel); } catch(e){}
+      s.submitting = false;
+      return this.sendOtp(tel);
+    }
+    if (!r.ok){
+      this.set({ submitting:false, error: r.status === 429 ? 'Trop d’inscriptions depuis cet appareil. Réessayez dans une heure.'
+        : r.error === 'full' ? 'La liste d’attente de ce jour est complète.'
+        : r.status === 403 ? 'Votre numéro n’a pas pu être vérifié par SMS. Réessayez dans un moment.'
+        : 'Inscription impossible pour le moment. Réessayez.' });
+      return;
+    }
+    this.storeWaits(this.myWaits().filter(w => w.date !== date).concat([{ date, code:r.code, part:s.waitPart, service:svc.name }]));
+    this.set({ submitting:false, waitOpen:false, waitDone:{ date, position:r.position } });
+    this.scrollToRes();
+  },
+  async leaveWait(code){
+    const r = await this.waitApi('leave', { code });
+    if (!r.ok && r.status !== 404){ this.set({ error:'Désinscription impossible pour le moment. Réessayez.' }); return; }
+    this.storeWaits((this.state.myWaits || []).filter(w => w.code !== code));
+    const o = this.state.offer;
+    this.set({ waitDone:null, error:'', offer: (o && o.code === code) ? { code, status:'left' } : o });
+    if (o) this.dropOfferUrl();
+  },
+  /* écran affiché sur un jour complet */
+  renderWaitCard(daysHtml, prestaHtml){
+    const s = this.state, on = this.waitOn(s.selectedDate), label = this.labelOf(s.selectedDate);
+    const err = s.error ? `<div class="err">! ${esc(s.error)}</div>` : '';
+    let body;
+    if (s.otpStep) body = `<div class="coord">
+        <div class="res-lab">// Vérification de votre numéro</div>
+        <p class="otp-help" style="margin-top:0">Nous venons d'envoyer un code à 6 chiffres au <b>${esc(s.phone)}</b>.<br>Saisissez-le pour rejoindre la liste d'attente.</p>
+        <div class="inputs">
+          <input class="otp-input" data-act="otpCode" value="${esc(s.otpCode)}" placeholder="• • • • • •"
+                 inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Code reçu par SMS">
+        </div>
+        ${s.otpError ? `<div class="err">! ${esc(s.otpError)}</div>` : ''}
+        <button class="submit" data-act="verifyOtp">${s.submitting ? 'Vérification…' : 'Valider le code'}</button>
+        <div class="otp-links">
+          <button class="lnk" data-act="resendOtp">Je n'ai rien reçu</button>
+          <button class="lnk" data-act="otpCancel">Changer de numéro</button>
+        </div>
+      </div>`;
+    else if (on) body = `<div class="wait-box">
+        <div class="wt">Vous êtes sur la liste</div>
+        <p>${esc(label)}, ${esc(this.partLabel(on.part))}.${s.waitDone && s.waitDone.date === on.date ? ` Votre place : n°&nbsp;${+s.waitDone.position}.` : ''}<br>
+          Si un créneau se libère, vous recevez un SMS avec un lien pour le prendre. Il vous est réservé quelques minutes, puis il est proposé à la personne suivante.</p>
+        ${err}
+        <button class="ghost" data-act="waitleave" data-code="${esc(on.code)}">Me retirer de la liste</button>
+      </div>`;
+    else if (!s.waitOpen) body = `<div class="wait-box">
+        <div class="wt">Complet ce jour-là</div>
+        <p>Laissez votre numéro : si un créneau se libère, vous recevez un SMS pour le prendre.</p>
+        <button class="btn-chrome" data-act="waitopen">Me prévenir si une place se libère</button>
+      </div>`;
+    else body = `<div class="res-lab">// Quand êtes-vous disponible&nbsp;?</div>
+      <div class="wait-parts">${[['all','Toute la journée'],['am','Matin'],['pm','Après-midi']].map(([p, l]) =>
+        `<button class="slot${s.waitPart === p ? ' sel' : ''}" data-act="waitpart" data-part="${p}" aria-pressed="${s.waitPart === p}">${l}</button>`).join('')}</div>
+      <div class="res-lab">// Prestation</div>
+      ${prestaHtml}
+      <div class="coord">
+        <div class="res-lab">// Vos coordonnées</div>
+        <div class="inputs">
+          <input data-act="name" value="${esc(s.name)}" placeholder="NOM & PRÉNOM" autocomplete="name">
+          <input data-act="phone" value="${esc(s.phone)}" placeholder="TÉLÉPHONE" inputmode="tel" autocomplete="tel">
+          <input data-act="email" value="${esc(s.email)}" placeholder="ADRESSE EMAIL" inputmode="email" autocomplete="email">
+        </div>
+        ${err}
+        <button class="submit" data-act="waitjoin">${s.submitting ? 'Inscription…' : 'Rejoindre la liste d’attente'}</button>
+      </div>`;
+    return `
+      <div class="res-lab">// Choisir une date</div>
+      ${daysHtml}
+      <div class="legend"><span><i class="lg-full"></i>Jour complet : liste d'attente</span></div>
+      <div class="res-lab">// Liste d'attente — ${esc(label)}</div>
+      ${body}`;
+  },
+  renderMyWaits(){
+    const list = this.myWaits();
+    if (!list.length) return '';
+    return `<div class="myr-sec">// Liste d'attente</div>` + list.map(w => `<div class="myr-row">
+      <div class="myr-when">${esc(this.labelOf(w.date))}</div>
+      <div class="myr-sv">${esc(w.service || '')} · ${esc(this.partLabel(w.part))}</div>
+      <div class="myr-acts"><button class="myr-cancel" data-act="waitleave" data-code="${esc(w.code)}">Me retirer</button></div>
+    </div>`).join('');
+  },
+  /* ---- arrivée depuis le SMS « un créneau s'est libéré » (?w=code) ---- */
+  dropOfferUrl(){ try { history.replaceState(null, '', location.href.split('#')[0].split('?')[0]); } catch(e){} },
+  async openOffer(code){
+    this.set({ offer:{ code, status:'loading' } });
+    this.scrollToRes();
+    const r = await this.waitApi('info', { code });
+    const status = r.ok ? (r.offer ? 'offer' : 'none') : r.status === 404 || r.status === 400 ? 'gone' : 'error';
+    this.set({ offer: Object.assign({}, r, { code, status }) });
+    this.scrollToRes();
+  },
+  async acceptOffer(){
+    const o = this.state.offer; if (!o || !o.offer || o.busy) return;
+    this.set({ offer: Object.assign({}, o, { busy:true, err:'' }) });
+    const r = await this.waitApi('accept', { code:o.code, key:o.offer.key });
+    if (r.status === 0 || r.status >= 500){ this.set({ offer: Object.assign({}, o, { busy:false, err:'Connexion impossible. Réessayez.' }) }); return; }
+    if (!r.ok){ this.set({ offer: Object.assign({}, o, { status: r.status === 404 ? 'gone' : 'none', late:true }) }); return; }
+    const b = r.booking;
+    const mine = (this.state.myBookings || []).filter(x => x.key !== b.key).concat([b]);
+    try { localStorage.setItem('bs_my_bookings', JSON.stringify(mine)); } catch(e){}
+    this.storeWaits((this.state.myWaits || []).filter(w => w.code !== o.code));
+    this.dropOfferUrl();
+    const bookings = await this.fetchStore();
+    this.set({ offer:null, bookings, myBookings:mine, confirmed:b });
+    this.scrollToRes();
+  },
+  async declineOffer(){
+    const o = this.state.offer; if (!o || !o.offer || o.busy) return;
+    this.set({ offer: Object.assign({}, o, { busy:true }) });
+    await this.waitApi('decline', { code:o.code, key:o.offer.key });
+    this.set({ offer: Object.assign({}, o, { status:'declined', busy:false }) });
+  },
+  closeOffer(){ this.dropOfferUrl(); this.set({ offer:null }); this.refresh(); },
+  renderOffer(o){
+    if (o.status === 'loading') return `<div class="confirmed"><p class="l1">Chargement de votre créneau…</p></div>`;
+    if (o.status === 'offer'){
+      const date = o.offer.key.slice(0, 10), time = o.offer.key.slice(11);
+      return `<div class="confirmed">
+        <div class="big offer-t">Un créneau s'est libéré</div>
+        <div class="conf-when"><span class="cw-d">${esc(this.prettyDate(date))}</span><span class="cw-t">${esc(frTime(time))}</span></div>
+        <p class="l1">${esc(o.service || '')}${o.price ? ' · ' + esc(o.price) : ''}</p>
+        <p class="offer-until">${o.offer.all ? 'Premier arrivé, premier servi.' : 'Il vous est réservé jusqu’à <b>' + esc(this.clock(o.offer.until)) + '</b>.'}</p>
+        ${o.err ? `<div class="err">! ${esc(o.err)}</div>` : ''}
+        <button class="submit" data-act="offeraccept" style="margin-bottom:12px">${o.busy ? 'Un instant…' : 'Je prends ce créneau'}</button>
+        <button class="ghost" data-act="offerdecline" style="width:100%">Non merci</button>
+      </div>`;
+    }
+    const txt = {
+      none: [o.late ? 'Trop tard' : 'Pas de créneau', (o.late ? 'Ce créneau vient d’être repris.' : 'Aucun créneau ne vous est réservé en ce moment.') + ' Vous restez sur la liste d’attente : un SMS partira si une autre place se libère.'],
+      declined: ['C’est noté', 'Le créneau est proposé à la personne suivante. Vous restez sur la liste si une autre place se libère ce jour-là.'],
+      left: ['C’est noté', 'Vous n’êtes plus sur la liste d’attente.'],
+      gone: ['Lien expiré', 'Cette inscription n’existe plus.'],
+      error: ['Oups', 'Connexion impossible. Rouvrez le lien de votre SMS dans un instant.'],
+    }[o.status];
+    return `<div class="confirmed">
+      <div class="big">${txt[0]}</div>
+      <p class="l2">${txt[1]}</p>
+      <button class="ghost" data-act="offerclose">Voir les créneaux</button>
+      ${o.status === 'none' || o.status === 'declined' ? `<div class="otp-links"><button class="lnk" data-act="waitleave" data-code="${esc(o.code)}">Me retirer de la liste</button></div>` : ''}
+    </div>`;
+  },
+  /* ---- côté Giovany ---- */
+  waitersFor(day){ return (this.state.waiters || []).filter(w => w.date === day); },
+  // relu au plus une fois toutes les 2 min hors action de Giovany (quota Cloudflare)
+  async loadWaiters(force){
+    if (!CFG.PUSH_ENDPOINT || !this.state.barberAuthed) return;
+    if (!force && Date.now() - (this._waitersAt || 0) < 120000) return;
+    this._waitersAt = Date.now();
+    const r = await this.waitApi('list', { pw:this.barberToken() });
+    if (r.ok) this.set({ waiters:r.list });
+  },
+  async removeWaiter(code){
+    const r = await this.waitApi('leave', { code });
+    if (r.ok || r.status === 404) this.set({ waiters:(this.state.waiters || []).filter(w => w.code !== code) });
+    else this.set({ barberError:'Retrait impossible pour le moment.' });
+  },
+  renderWaiters(list){
+    if (!list.length) return '';
+    return `<div class="waiters">
+      <div class="res-lab">// Liste d'attente (${list.length})</div>
+      ${list.map((w, i) => `<div class="aslot">
+        <span class="t">${i + 1}</span>
+        <div class="info">
+          <div class="sv">${esc(w.name)}</div>
+          <div class="nm">${esc(w.service || '')} · ${esc(this.partLabel(w.part))}</div>
+          <a class="nm-tel" href="tel:${esc(w.phone)}">📞 ${esc(w.phone)}</a>
+        </div>
+        <button data-act="waitremove" data-code="${esc(w.code)}">Retirer</button>
+      </div>`).join('')}
+    </div>`;
+  },
+
   /* ---------------- espace « Mes rendez-vous » (panneau latéral) ---------------- */
   // RDV encore à venir (et toujours actifs côté salon)
   // un rendez-vous « en cours » du client doit correspondre à un créneau qui existe ENCORE
@@ -1786,6 +2052,7 @@ const App = {
       ${up.length
         ? up.map(b => row(b, false)).join('')
         : `<div class="myr-empty">Aucun rendez-vous à venir.<br><button class="lnk" data-act="myrdvbook">Réserver un créneau</button></div>`}
+      ${this.renderMyWaits()}
       <div class="myr-sec">// Mes rendez-vous passés</div>
       ${past.length
         ? past.map(b => row(b, true)).join('')
@@ -1793,7 +2060,7 @@ const App = {
   },
   async cancelManaged(){
     const m = this.state.manage; if (!m || !m.key) return;
-    await this.delStore(m.key);
+    await this.releaseSlot(m.key, m.slot && m.slot.tok);
     this.removeContact(m.key);
     const mine = (this.state.myBookings || []).filter(b => b.key !== m.key);
     try { localStorage.setItem('bs_my_bookings', JSON.stringify(mine)); } catch(e){}
@@ -1849,7 +2116,7 @@ const App = {
       this.set({ bookings:after, submitting:false, selectedSlot:null, error:'Ce créneau vient d’être pris. Choisissez-en un autre.' });
       return;
     }
-    await this.delStore(r.oldKey);                 // libère l'ancien créneau
+    await this.releaseSlot(r.oldKey, old.tok);     // libère l'ancien créneau (ou le propose à la liste d'attente)
     // coordonnées reportées sur le nouveau créneau, EN SÉQUENCE (jamais en parallèle)
     await this.moveContact(r.oldKey, newKey);
     if (r.phone) await this.saveContact({ key:newKey, phone:r.phone, name:keepName, email:r.email });
@@ -1871,28 +2138,43 @@ const App = {
   },
   // sous la réservation : simple accès au panneau (le détail vit dans « Mes rendez-vous »)
   renderMyBookings(){
-    if (!(this.state.myBookings || []).length) return '';
+    if (!(this.state.myBookings || []).length && !this.myWaits().length) return '';
     const n = this.myUpcoming().length;
     return `<button class="myb-open" data-act="openmyrdv">Mes rendez-vous${
       n ? `<span class="nav-badge" style="display:inline-flex">${n}</span>` : ''}</button>`;
   },
 
   /* ---------------- barber ---------------- */
-  barberSubmit(){
-    if (this.state.barberPw === CFG.BARBER_PASSWORD){
-      try { localStorage.setItem(LS_BARBER, '1'); } catch(e){}   // reste connecté
-      this.set({ barberAuthed:true, barberError:'', barberPw:'' });
-      this.refreshNav();
-      this.refresh();
-      this.loadContacts();
-    } else {
-      this.set({ barberError:'Mot de passe incorrect.' });
+  barberToken(){ try { return localStorage.getItem(LS_BARBER) || ''; } catch(e){ return ''; } },
+  async barberSubmit(){
+    const pw = (this.state.barberPw || '').trim();
+    if (!pw || this.state.submitting) return;
+    this.set({ submitting:true, barberError:'' });
+    let r = null, d = {};
+    try {
+      r = await fetch(this.cmsUrl('/login'), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ pw }) });
+      d = await r.json();
+    } catch(e){ this.set({ submitting:false, barberError:'Connexion impossible. Réessayez.' }); return; }
+    if (!r.ok || !d.token){
+      this.set({ submitting:false, barberError: r.status === 429 ? 'Trop d’essais. Réessayez dans une heure.' : 'Mot de passe incorrect.' });
+      return;
     }
+    try { localStorage.setItem(LS_BARBER, d.token); } catch(e){}   // reste connecté
+    this.set({ barberAuthed:true, barberError:'', barberPw:'', submitting:false });
+    this.refreshNav();
+    this.refresh();
+    this.loadWaiters(true);
+  },
+  // le serveur refuse le jeton (mot de passe changé ou session expirée) : on redemande le mot de passe
+  sessionExpired(){
+    try { localStorage.removeItem(LS_BARBER); } catch(e){}
+    this.set({ barberAuthed:false, contacts:null, waiters:null, history:null, barberError:'Session expirée, reconnectez-vous.' });
+    this.refreshNav();
   },
   barberLogout(){
     try { localStorage.removeItem(LS_BARBER); } catch(e){}
     document.body.style.overflow = '';
-    this.set({ barberAuthed:false, barberOpen:false, planningOpen:false });
+    this.set({ barberAuthed:false, barberOpen:false, planningOpen:false, contacts:null, waiters:null, history:null });
     this.refreshNav();
   },
   // affiche le lien "Planning" du menu uniquement quand Giovany est connecté
@@ -1905,7 +2187,7 @@ const App = {
     // avec une pastille rouge indiquant le nombre de rendez-vous en cours
     const n = document.getElementById('navMyRdv');
     if (n){
-      n.style.display = (this.state.myBookings || []).length ? 'inline-flex' : 'none';
+      n.style.display = ((this.state.myBookings || []).length || this.myWaits().length) ? 'inline-flex' : 'none';
       const c = this.myUpcoming().length;
       const badge = document.getElementById('myRdvBadge');
       if (badge){ badge.textContent = String(c); badge.style.display = c ? 'inline-flex' : 'none'; }
@@ -1951,7 +2233,8 @@ const App = {
     if (!CFG.PUSH_ENDPOINT || !this.state.barberAuthed) return;
     try {
       const r = await fetch(this.cmsUrl('/contacts'), { method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ pw: CFG.BARBER_PASSWORD }) });
+        body: JSON.stringify({ pw: this.barberToken() }) });
+      if (r.status === 401) return this.sessionExpired();
       if (!r.ok) return;
       const d = await r.json();
       this.set({ contacts: d.contacts || {} });
@@ -2076,7 +2359,8 @@ const App = {
     this.set({ historyLoading:true });
     try {
       const r = await fetch(this.cmsUrl('/history'), { method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ pw: CFG.BARBER_PASSWORD }) });
+        body: JSON.stringify({ pw: this.barberToken() }) });
+      if (r.status === 401){ this.state.historyLoading = false; this.closeHistorique(); this.sessionExpired(); this.openPlanning(); return; }
       if (!r.ok){ this.set({ historyLoading:false }); return; }
       const d = await r.json();
       const list = (d && d.history) ? d.history.slice().sort((a, b) => b.at - a.at) : [];   // plus récent en premier
@@ -2102,7 +2386,7 @@ const App = {
 
     // libellé « d'où ça vient »
     const label = (e) => {
-      const by = e.source === 'barber' ? 'par vous' : 'par le client';
+      const by = e.source === 'barber' ? 'par vous' : e.source === 'waitlist' ? 'via la liste d’attente' : 'par le client';
       if (e.type === 'created')   return { ic:'＋', cls:'ok',   txt:'Réservé ' + by };
       if (e.type === 'cancelled') return { ic:'✕', cls:'no',   txt:'Annulé ' + by };
       if (e.type === 'moved')     return { ic:'↪', cls:'mv',   txt:'Déplacé ' + by };
@@ -2165,6 +2449,7 @@ const App = {
     document.body.style.overflow = 'hidden';
     this.set({ planningOpen:true, barberPanel:null });
     this.loadContacts();
+    this.loadWaiters(true);
     setTimeout(() => { const el = document.getElementById('planning'); if (el) el.scrollTop = 0; }, 0);
   },
   closePlanning(){ document.body.style.overflow = ''; this.set({ planningOpen:false, barberPanel:null }); },
@@ -2209,13 +2494,15 @@ const App = {
       });
     } catch(e){}
   },
-  async cancelBooking(key){
+  // offer : false = ne pas proposer le créneau à la liste d'attente ; close = le fermer aussitôt
+  async cancelBooking(key, offer, close){
     const sl = this.state.bookings[key];
     // un DÉPLACEMENT par Giovany est convenu d'avance avec le client, donc silencieux ;
     // une ANNULATION par le salon doit toujours être signalée, sinon le client se déplace pour rien
     if (sl && !sl.blocked && !this.state.contacts) await this.loadContacts();
     const c = (this.state.contacts || {})[key];
-    await this.delStore(key);
+    await this.releaseSlot(key, sl && sl.tok, offer);
+    if (close) await this.putStore(key, { name:'', service:'Bloqué', serviceNo:'X', blocked:true, ts:Date.now() });
     this.removeContact(key);
     if (sl && !sl.blocked && c && c.email){
       const us = key.indexOf('_');
@@ -2258,9 +2545,10 @@ const App = {
   // libère uniquement les créneaux BLOQUÉS de la journée (laisse les RDV clients)
   async unblockDay(){
     const day = this.state.barberDay; if (!day) return;
-    const blocked = agendaSlots(day, this.state.bookings).filter(t => { const x = this.state.bookings[day + '_' + t]; return x && x.blocked; });
+    const blocked = agendaSlots(day, this.state.bookings).filter(t => { const x = this.state.bookings[day + '_' + t]; return x && x.blocked && !x.hold; });
     if (!blocked.length) return;
-    await Promise.all(blocked.map(t => this.delStore(day + '_' + t)));
+    if (this.waitersFor(day).length) for (const t of blocked) await this.releaseSlot(day + '_' + t, '');   // un par un : chacun va à une personne différente
+    else await Promise.all(blocked.map(t => this.delStore(day + '_' + t)));
     const bookings = await this.fetchStore();
     this.set({ bookings });
   },
@@ -2331,7 +2619,7 @@ const App = {
       this.set({ bookings:after, submitting:false, barberError:'Déplacement impossible (créneau pris ?).' });
       return;
     }
-    await this.delStore(oldKey);                            // libère l'ancienne heure
+    await this.releaseSlot(oldKey, sl.tok);                 // libère l'ancienne heure (ou la propose à la liste d'attente)
     await this.moveContact(oldKey, newKey);                 // le tél du client suit le créneau
     this.logHistory({ type:'moved', source:'barber', key:newKey, oldKey, name:sl.name, service:sl.service, price:sl.price });
     const bookings = await this.fetchStore();
@@ -2382,7 +2670,7 @@ const App = {
     const newContent = Object.assign({}, siteContent, { schedule: sc });
     try {
       const r = await fetch(this.cmsUrl('/content'), { method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ pw:CFG.BARBER_PASSWORD, content:newContent }) });
+        body: JSON.stringify({ pw:this.barberToken(), content:newContent }) });
       if (!r.ok){ this.set({ submitting:false, barberError:'Enregistrement impossible.' }); return; }
       siteContent = JSON.parse(JSON.stringify(newContent));
       this.set({ submitting:false, textSaved:true });
@@ -2461,6 +2749,7 @@ const App = {
 
   renderCard(){
     const s = this.state;
+    if (s.offer) return this.renderOffer(s.offer);
     if (s.manage){
       const m = s.manage;
       if (m.done) return `<div class="confirmed">
@@ -2526,13 +2815,14 @@ const App = {
       // grisée si tout est pris/bloqué, ou si tous les créneaux restants sont déjà passés
       const left = sd.filter(t => !slotTaken(iso, t, s.bookings) && slotStillOpen(iso, t));
       const off = dt < today || !this.isOpenDay(dt) || (sd.length > 0 && left.length === 0);
+      const full = off && !s.reschedule && this.isFullDay(iso);   // complet : on peut s'inscrire en liste d'attente
       const cls = 'cal-cell'
-        + (off ? ' off' : '')
+        + (full ? ' full' : off ? ' off' : '')
         + (iso===s.selectedDate ? ' sel' : '')
         + (iso===todayIso ? ' today' : '');
-      cells += off
+      cells += (off && !full)
         ? `<div class="${cls}">${day}</div>`
-        : `<button class="${cls}" data-act="day" data-iso="${iso}">${day}</button>`;
+        : `<button class="${cls}" data-act="day" data-iso="${iso}"${full ? ` aria-label="${day}, complet, liste d’attente"` : ''}>${day}</button>`;
     }
 
     const daysHtml = `
@@ -2602,6 +2892,9 @@ const App = {
         <span class="pprice">${SHOW_PRICES ? esc(sv.price) : 'Sur RDV'}</span>
       </button>`).join('') + `</div>`;
 
+    if (s.selectedDate && !freeSlots.length && (this.isFullDay(s.selectedDate) || this.waitOn(s.selectedDate)))
+      return this.renderWaitCard(daysHtml, prestaHtml);
+
     const svc = SERVICES.find(x => x.no === s.selectedService);
 
     let coordHtml = '';
@@ -2648,7 +2941,7 @@ const App = {
       <div class="legend">
         <span><i style="border:var(--bw) solid var(--line)"></i>Libre</span>
         <span><i style="background:var(--chrome)"></i>Choisi</span>
-        <span><i style="background:var(--panel2);border:1px solid #2a2a2a"></i>Réservé</span>
+        <span><i class="lg-full"></i>Jour complet : liste d'attente</span>
       </div>
       <div class="res-lab">// Prestation</div>
       ${prestaHtml}
@@ -2668,6 +2961,7 @@ const App = {
       </div>`;
     } else {
       const day = s.barberDay;
+      const waiters = App.waitersFor(day);
       const slotRows = agendaSlots(day, s.bookings).map(t => ({ t, html: slotRow(t) }));
       // pauses du jour (trous entre les plages horaires), intercalées à leur heure
       const pauseRows = pausesForDate(day).map(p => ({ t: p.t, pause: 1, html: `<div class="apause">
@@ -2680,6 +2974,7 @@ const App = {
       function slotRow(t){
         const key = day + '_' + t;
         const sl = s.bookings[key];
+        if (sl && sl.hold) return holdRow(t, key, sl);
         if (sl && sl.blocked){
           return `<div class="aslot is-blocked">
             <span class="t">${frTime(t)}</span><span class="bar" style="background:${BLOCK_COLOR}"></span>
@@ -2726,6 +3021,17 @@ const App = {
         </div>`;
       }
 
+      function holdRow(t, key, sl){
+        const w = waiters.find(x => x.who === sl.who);
+        const txt = sl.st === 'wait' ? 'Sera proposé à 8h' : sl.st === 'all' ? 'Proposé à tous les inscrits'
+          : 'Proposé' + (w ? ' à ' + w.name : '') + ' jusqu’à ' + App.clock(sl.until);
+        return `<div class="aslot is-blocked">
+            <span class="t">${frTime(t)}</span><span class="bar" style="background:var(--solid)"></span>
+            <div class="info"><div class="sv">Liste d'attente</div><div class="nm">${esc(txt)}</div></div>
+            <button data-act="cancel" data-key="${esc(key)}">Arrêter</button>
+          </div>`;
+      }
+
       const sched = slotsForDate(day);
       const count = agendaSlots(day, s.bookings).filter(t => { const x = s.bookings[day + '_' + t]; return x && !x.blocked; }).length;
       // chiffre d'affaires de la journée = somme des prix des RDV (on ignore les créneaux bloqués)
@@ -2740,7 +3046,7 @@ const App = {
       const freeCount = sched.filter(t => !slotTaken(day, t, s.bookings)).length;
       const freeAm = sched.filter(t => parseInt(t, 10) < 14 && !slotTaken(day, t, s.bookings)).length;
       const freePm = sched.filter(t => parseInt(t, 10) >= 14 && !slotTaken(day, t, s.bookings)).length;
-      const blockedCount = agendaSlots(day, s.bookings).filter(t => { const x = s.bookings[day + '_' + t]; return x && x.blocked; }).length;
+      const blockedCount = agendaSlots(day, s.bookings).filter(t => { const x = s.bookings[day + '_' + t]; return x && x.blocked && !x.hold; }).length;
       const legend = SERVICES.map(sv => `<span><i style="background:${SERVICE_COLORS[sv.no]}"></i>${esc(sv.name)}</span>`).join('');
 
       inner = `<div class="barber-head">
@@ -2767,6 +3073,7 @@ const App = {
         </div>` : ''}
         ${s.barberError ? `<div class="err" style="margin:0 0 12px">! ${esc(s.barberError)}</div>` : ''}
         <div class="agenda">${rows}</div>
+        ${this.renderWaiters(waiters)}
         <div class="blegend">${legend}</div>
         ${this.renderBarberPanel(s)}
         <button class="blogout" data-act="logout">Se déconnecter</button>`;
@@ -2777,19 +3084,28 @@ const App = {
       const sl = s.bookings[s.confirmCancel];
       const us = s.confirmCancel.indexOf('_');
       const day = s.confirmCancel.slice(0, us), time = s.confirmCancel.slice(us + 1);
-      const who = (sl && sl.name) ? sl.name : 'ce client';
+      const who = (sl && sl.blocked) ? 'Créneau bloqué' : (sl && sl.name) ? sl.name : 'ce client';
+      const nw = this.waitersFor(day).length;      // des gens attendent ce jour-là : on demande quoi faire du créneau
       // le fond porte data-act="confirmCancelNo" -> cliquer À CÔTÉ de la fenêtre la ferme.
       // (pas de stopPropagation sur la boîte : ça empêcherait les boutons d'être captés
       //  par la délégation d'événements ; closest() trouve d'abord le bouton cliqué.)
       confirmHtml = `<div class="cfm-back" data-act="confirmCancelNo">
         <div class="cfm-box">
-          <div class="cfm-title">Annuler ce rendez-vous&nbsp;?</div>
+          <div class="cfm-title">${sl && sl.blocked ? 'Rouvrir ce créneau&nbsp;?' : 'Annuler ce rendez-vous&nbsp;?'}</div>
           <div class="cfm-sub">${esc(who)} — ${esc(this.labelOf(day))} à ${esc(frTime(time))}</div>
-          <p class="cfm-note">Le créneau sera libéré et le client prévenu par email. Cette action est définitive.</p>
+          ${nw ? `<p class="cfm-note">${nw} personne${nw > 1 ? 's attendent' : ' attend'} une place ce jour-là.${sl && sl.blocked ? '' : ' Le client annulé sera prévenu par email.'}</p>
+          <div class="cfm-acts col">
+            <button class="cfm-yes" data-act="confirmCancelYes">${sl && sl.blocked ? 'Rouvrir' : 'Annuler'} et proposer à la liste</button>
+            ${sl && sl.blocked
+              ? `<button class="cfm-no" data-act="confirmCancelFree">Rouvrir à tout le monde</button>`
+              : `<button class="cfm-no" data-act="confirmCancelClose">Annuler et fermer le créneau</button>`}
+            <button class="cfm-no" data-act="confirmCancelNo">Ne rien changer</button>
+          </div>`
+          : `<p class="cfm-note">Le créneau sera libéré et le client prévenu par email. Cette action est définitive.</p>
           <div class="cfm-acts">
             <button class="cfm-no" data-act="confirmCancelNo">Non, garder</button>
             <button class="cfm-yes" data-act="confirmCancelYes">Oui, annuler</button>
-          </div>
+          </div>`}
         </div>
       </div>`;
     }
@@ -2897,7 +3213,7 @@ const App = {
 function onResClick(e){
   const t = e.target.closest('[data-act]'); if (!t) return;
   const act = t.dataset.act;
-  if (act === 'day')          App.set({ selectedDate:t.dataset.iso, selectedSlot:null, confirmed:null, error:'' });
+  if (act === 'day')          App.set({ selectedDate:t.dataset.iso, selectedSlot:null, confirmed:null, error:'', otpStep:false, waitOpen:false, waitDone:null });
   else if (act === 'prevMonth') App.shiftMonth(-1);
   else if (act === 'nextMonth') App.shiftMonth(1);
   else if (act === 'slot')    App.set({ selectedSlot:t.dataset.time, error:'' });
@@ -2908,6 +3224,14 @@ function onResClick(e){
   else if (act === 'otpCancel') App.set({ otpStep:false, otpCode:'', otpError:'', error:'', submitting:false });
   else if (act === 'reset')   App.reset();
   else if (act === 'ics')     App.addToCalendar();
+  else if (act === 'waitopen')    App.set({ waitOpen:true, error:'' });
+  else if (act === 'waitpart')    App.set({ waitPart:t.dataset.part });
+  else if (act === 'waitjoin')    App.confirmWait();
+  else if (act === 'waitleave')   App.leaveWait(t.dataset.code);
+  else if (act === 'offeraccept') App.acceptOffer();
+  else if (act === 'offerdecline') App.declineOffer();
+  else if (act === 'offerclose')  App.closeOffer();
+  else if (act === 'waitremove')  App.removeWaiter(t.dataset.code);
   else if (act === 'cancelmine') App.cancelMine(t.dataset.key);
   else if (act === 'movemine')   App.moveMine(t.dataset.key);
   else if (act === 'openmyrdv')  App.openMyRdv();
@@ -2960,10 +3284,12 @@ function onResClick(e){
     // « Libérer » un vrai rendez-vous : on demande confirmation (Gio effaçait des RDV par
     // mégarde d'un coup de doigt en faisant défiler le planning).
     const k = t.dataset.key, sl = App.state.bookings[k];
-    if (sl && sl.blocked) App.cancelBooking(k);
+    if (sl && sl.hold) App.cancelBooking(k, false);                       // « Arrêter » : on cesse de proposer
+    else if (sl && sl.blocked && !App.waitersFor(k.slice(0, 10)).length) App.cancelBooking(k);
     else App.set({ confirmCancel: k });
   }
   else if (act === 'confirmCancelYes') { const k = App.state.confirmCancel; App.set({ confirmCancel: null }); if (k) App.cancelBooking(k); }
+  else if (act === 'confirmCancelClose' || act === 'confirmCancelFree') { const k = App.state.confirmCancel; App.set({ confirmCancel: null }); if (k) App.cancelBooking(k, false, act === 'confirmCancelClose'); }
   else if (act === 'confirmCancelNo')  App.set({ confirmCancel: null });
   else if (act === 'barberSubmit') App.barberSubmit();
 }
@@ -3047,9 +3373,10 @@ document.getElementById('menu').addEventListener('click', (e) => {
 
 /* ---------------- démarrage ---------------- */
 App.buildDays();
-try { if (localStorage.getItem(LS_BARBER) === '1') App.state.barberAuthed = true; } catch(e){}  // connexion barber mémorisée
+try { if (localStorage.getItem(LS_BARBER)) App.state.barberAuthed = true; } catch(e){}  // connexion barber mémorisée
 try { if (localStorage.getItem('bs_push') === '1') App.state.pushOn = true; } catch(e){}          // notifs déjà activées
 try { App.state.myBookings = JSON.parse(localStorage.getItem('bs_my_bookings') || '[]'); } catch(e){}  // RDV du client (cet appareil)
+try { App.state.myWaits = JSON.parse(localStorage.getItem('bs_waits') || '[]'); } catch(e){}       // listes d'attente (cet appareil)
 App.refreshNav();
 App.refresh();
 if (App.state.barberAuthed) App.loadContacts();   // recharge les tél si barber déjà connecté
@@ -3061,6 +3388,7 @@ try {
   const short = qs.get('r');                       // lien court reçu par SMS
   if (rdv) App.openManage(rdv, qs.get('t') || '', qs.get('e') || '', qs.get('p') || '');
   else if (short) App.openShortLink(short);
+  else if (qs.get('w')) App.openOffer(qs.get('w'));   // SMS « un créneau s'est libéré »
 } catch(e){}
 
 /* lien "Planning" du menu */

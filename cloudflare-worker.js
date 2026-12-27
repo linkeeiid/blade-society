@@ -19,8 +19,12 @@
    Rappels automatiques (Cron Trigger) : email ~4h avant + SMS ~24h avant
      FIREBASE_DB_URL (texte)  = https://blade-society-default-rtdb.europe-west1.firebasedatabase.app
      SITE_URL        (texte, optionnel) = https://bladesociety.fr
-     + Cron Trigger à ajouter (Settings -> Triggers -> Cron) : toutes les 10 min
-       expression cron equivalente : 0,10,20,30,40,50 * * * *
+     + Cron Trigger (Settings -> Triggers -> Cron) : chaque minute, soit cinq étoiles
+       (liste d'attente chaque minute, rappels toutes les 10 min)
+   Espace barbier :
+     PLANNING_PW    (secret)  = mot de passe de connexion de Giovany. JAMAIS dans le code :
+                                ce fichier et le site sont publics.
+     BARBER_PW      (secret)  = mot de passe admin (photos, textes)
    Binding KV (Settings → Variables → KV Namespace Bindings) :
      Variable name = SUBS
 
@@ -43,7 +47,7 @@ const LINK_TTL_S          = 14 * 24 * 3600; // durée de vie d'un lien court de 
 const OTP_VERIFIED_TTL_S  = 180 * 24 * 3600; // un numéro vérifié le reste 180 jours
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const cors = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -52,6 +56,24 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     const url = new URL(req.url);
     try {
+      /* ====== Connexion de l'espace barbier : mot de passe -> jeton de session ====== */
+      if (url.pathname === '/login' && req.method === 'POST') {
+        const { pw } = await req.json();
+        const k = 'lg:' + (req.headers.get('CF-Connecting-IP') || 'unknown');
+        const fails = parseInt((await env.SUBS.get(k)) || '0', 10);
+        if (fails >= LOGIN_MAX_FAILS) return reply({ error: 'too_many' }, 429, cors);
+        if (!(await isBarber(pw, env))) {
+          await env.SUBS.put(k, String(fails + 1), { expirationTtl: 3600 });
+          return reply({ error: 'unauthorized' }, 401, cors);
+        }
+        return reply({ ok: true, token: await makeSession(env) }, 200, cors);
+      }
+      /* ====== Liste d'attente (voir plus bas) ====== */
+      if (url.pathname.indexOf('/wait/') === 0 && req.method === 'POST') {
+        if (!env.FIREBASE_DB_URL) return reply({ error: 'not configured' }, 503, cors);
+        return await waitRoutes(url.pathname, req, env, ctx, cors);
+      }
+
       if (url.pathname === '/subscribe' && req.method === 'POST') {
         const sub = await req.json();
         if (!sub || !sub.endpoint || !sub.keys) return reply({ error: 'bad subscription' }, 400, cors);
@@ -104,8 +126,7 @@ export default {
       }
       if (url.pathname === '/content' && req.method === 'POST') {
         const { pw, content } = await req.json();
-        const planningPw = env.PLANNING_PW || 'GiovanyBlade';   // barbier connecté = peut éditer horaires/contenu
-        if (pw !== env.BARBER_PW && pw !== planningPw) return reply({ error: 'unauthorized' }, 401, cors);
+        if (!(await isBarber(pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
         await env.SUBS.put('content', JSON.stringify(content || {}));
         return reply({ ok: true }, 200, cors);
       }
@@ -114,10 +135,13 @@ export default {
       if (url.pathname === '/contact' && req.method === 'POST') {        // enregistre (à la réservation)
         const b = await req.json();
         if (!b || !b.key) return reply({ error: 'bad' }, 400, cors);
-        const raw = await env.SUBS.get('contacts');
-        const map = raw ? JSON.parse(raw) : {};
-        map[b.key] = { phone: b.phone || '', name: b.name || '', email: b.email || '' };
-        await env.SUBS.put('contacts', JSON.stringify(map));
+        await saveContactKV(env, b.key, b);
+        // cette personne a son rendez-vous : elle quitte la liste d'attente de ce jour-là
+        const tel = normalizeFrPhone(b.phone), day = String(b.key).slice(0, 10);
+        if (tel) {
+          const id = await waitId(env, day, tel);
+          if (await waitGet(env, day, id)) await env.SUBS.delete('wl:' + day + ':' + id);
+        }
         return reply({ ok: true }, 200, cors);
       }
       /* Déplace un contact d'un créneau à l'autre en UNE SEULE lecture-écriture.
@@ -142,8 +166,7 @@ export default {
       }
       if (url.pathname === '/contacts' && req.method === 'POST') {       // lecture (barber connecté)
         const { pw } = await req.json();
-        const planningPw = env.PLANNING_PW || 'GiovanyBlade';            // = mot de passe de connexion barber
-        if (pw !== planningPw && pw !== env.BARBER_PW) return reply({ error: 'unauthorized' }, 401, cors);
+        if (!(await isBarber(pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
         const raw = await env.SUBS.get('contacts');
         return reply({ contacts: raw ? JSON.parse(raw) : {} }, 200, cors);
       }
@@ -157,29 +180,12 @@ export default {
         const b = await req.json();
         const type = String((b && b.type) || '');
         if (['created', 'cancelled', 'moved'].indexOf(type) < 0) return reply({ error: 'bad_type' }, 400, cors);
-        const cut = (k) => { const s = String(k || ''); const u = s.indexOf('_'); return u > 0 ? { date: s.slice(0, u), time: s.slice(u + 1) } : { date: '', time: '' }; };
-        const cur = cut(b.key), old = cut(b.oldKey);
-        const evt = {
-          at: Date.now(),
-          type,
-          source: (b.source === 'barber') ? 'barber' : 'client',
-          date: cur.date, time: cur.time,
-          name: String(b.name || '').slice(0, 60),
-          service: String(b.service || '').slice(0, 60),
-          price: String(b.price || '').slice(0, 20),
-          oldDate: old.date, oldTime: old.time,
-        };
-        const raw = await env.SUBS.get('history');
-        let arr = raw ? JSON.parse(raw) : [];
-        arr.push(evt);
-        if (arr.length > 1000) arr = arr.slice(arr.length - 1000);       // borne la taille du journal
-        await env.SUBS.put('history', JSON.stringify(arr));
+        await logHistoryKV(env, { ...b, type, source: b.source === 'barber' ? 'barber' : 'client' });
         return reply({ ok: true }, 200, cors);
       }
       if (url.pathname === '/history' && req.method === 'POST') {         // lecture (barber connecté)
         const { pw } = await req.json();
-        const planningPw = env.PLANNING_PW || 'GiovanyBlade';
-        if (pw !== planningPw && pw !== env.BARBER_PW) return reply({ error: 'unauthorized' }, 401, cors);
+        if (!(await isBarber(pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
         const raw = await env.SUBS.get('history');
         return reply({ history: raw ? JSON.parse(raw) : [] }, 200, cors);
       }
@@ -188,8 +194,7 @@ export default {
          sans avoir à se connecter au tableau de bord. */
       if (url.pathname === '/health' && req.method === 'POST') {
         const { pw } = await req.json();
-        const planningPw = env.PLANNING_PW || 'GiovanyBlade';
-        if (pw !== planningPw && pw !== env.BARBER_PW) return reply({ error: 'unauthorized' }, 401, cors);
+        if (!(await isBarber(pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
         if (!env.BREVO_API_KEY) return reply({ error: 'no_api_key' }, 503, cors);
         try {
           const r = await fetch('https://api.brevo.com/v3/account', {
@@ -224,8 +229,7 @@ export default {
          Lecture seule, réservée au barbier. Numéros masqués sauf les 4 derniers chiffres. */
       if (url.pathname === '/sms-status' && req.method === 'POST') {
         const { pw, days } = await req.json();
-        const planningPw = env.PLANNING_PW || 'GiovanyBlade';
-        if (pw !== planningPw && pw !== env.BARBER_PW) return reply({ error: 'unauthorized' }, 401, cors);
+        if (!(await isBarber(pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
         if (!env.BREVO_API_KEY) return reply({ error: 'no_api_key' }, 503, cors);
         try {
           const d = Math.min(Math.max(parseInt(days, 10) || 7, 1), 90);
@@ -386,7 +390,7 @@ export default {
         }
         await env.SUBS.delete('otp:' + to);
         await env.SUBS.put('verified:' + to, '1', { expirationTtl: OTP_VERIFIED_TTL_S });
-        return reply({ ok: true, verified: true }, 200, cors);
+        return reply({ ok: true, verified: true, proof: await makeProof(env, to) }, 200, cors);
       }
       if (url.pathname === '/gallery/order' && req.method === 'POST') {
         const { pw, ids } = await req.json();
@@ -404,9 +408,11 @@ export default {
     }
   },
 
-  /* ====== Rappel automatique ~4h avant le RDV (déclenché par le Cron Trigger) ====== */
+  /* ====== Tâches automatiques (déclenchées par le Cron Trigger, chaque minute) ====== */
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(sendReminders(env));
+    // le Cron passe chaque minute (liste d'attente) ; les rappels gardent leur rythme de 10 min
+    ctx.waitUntil(waitTick(env));
+    if (Math.floor((event.scheduledTime || Date.now()) / 60e3) % 10 === 0) ctx.waitUntil(sendReminders(env));
   },
 };
 
@@ -699,11 +705,11 @@ function prettyDateFR(iso) {
   return DOW_FR[dt.getUTCDay()] + ' ' + d + ' ' + MON_FR[m - 1] + ' ' + y;
 }
 function frTimeFR(t) { const p = String(t).split(':'); return p[0] + 'h' + p[1]; }
-function parisNow() {
+function parisNow(at) {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hour12: false,
-  }).formatToParts(new Date());
+  }).formatToParts(at || new Date());
   const p = {}; for (const x of parts) p[x.type] = x.value;
   let hh = parseInt(p.hour, 10); if (hh === 24) hh = 0;
   return { date: p.year + '-' + p.month + '-' + p.day, minutes: hh * 60 + parseInt(p.minute, 10) };
@@ -770,6 +776,377 @@ async function sendReminders(env) {
   }
   if (changed)   await env.SUBS.put('reminded',   JSON.stringify(reminded));
   if (changed24) await env.SUBS.put('reminded24', JSON.stringify(reminded24));
+}
+
+/* =====================================================================
+   ESPACE BARBIER : mot de passe et session
+   Le mot de passe n'est écrit nulle part dans le code (le dépôt et le site sont publics) :
+   il vit dans la variable secrète PLANNING_PW (à défaut, BARBER_PW). Après connexion, le site
+   ne garde qu'un jeton signé. Changer un des mots de passe déconnecte tous les appareils.
+   ===================================================================== */
+const SESSION_DAYS = 180;
+const LOGIN_MAX_FAILS = 10;                 // essais ratés max par appareil (IP) / heure
+
+const ALNUM = 'abcdefghjkmnpqrstuvwxyz23456789';     // sans caractères ambigus
+async function sign(env, label, msg, len) {
+  const secret = String(env.VAPID_PRIVATE || '');
+  if (secret.length < 20) throw new Error('secret manquant');
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const h = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(label + '|' + msg)));
+  let out = '';
+  for (let i = 0; i < len; i++) out += ALNUM[h[i] % ALNUM.length];
+  return out;
+}
+const sessionSig = (env, exp) => sign(env, 'session', exp + '|' + (env.PLANNING_PW || '') + '|' + (env.BARBER_PW || ''), 32);
+async function makeSession(env) {
+  const exp = Date.now() + SESSION_DAYS * 86400e3;
+  return exp + '.' + await sessionSig(env, exp);
+}
+// accepte un mot de passe OU un jeton de session
+async function isBarber(auth, env) {
+  const a = String(auth || '');
+  if (!a) return false;
+  if ((env.PLANNING_PW && a === env.PLANNING_PW) || (env.BARBER_PW && a === env.BARBER_PW)) return true;
+  const m = /^(\d{13})\.([a-z0-9]{32})$/.exec(a);
+  return !!m && +m[1] > Date.now() && m[2] === await sessionSig(env, m[1]);
+}
+
+/* =====================================================================
+   LISTE D'ATTENTE PAR JOUR
+   - Un inscrit = une entrée KV "wl:<date>:<id>", tout est dans les métadonnées (un seul appel
+     "list" lit la liste entière). L'entrée s'efface toute seule après la journée.
+   - Un créneau libéré n'est pas rendu public : il est remplacé dans Firebase par une mise de
+     côté (hold:true + blocked:true) qui porte l'état de la proposition (à qui, jusqu'à quand).
+     Cette mise de côté est signée : /slots est modifiable par tous, une fausse serait ignorée.
+   - Les changements d'état passent par une suppression conditionnelle (ETag) : si deux
+     personnes agissent au même instant, une seule gagne.
+   - Le Cron (toutes les minutes) passe au suivant quand le délai est écoulé.
+   ===================================================================== */
+const WAIT_MAX_SMS     = 4;                 // SMS max par personne et par journée d'attente
+const WAIT_MAX_PER_DAY = 40;                // inscrits max par jour
+const WAIT_JOIN_PER_IP = 10;                // inscriptions max par appareil / heure
+const WAIT_FREE_PER_IP = 10;                // libérations déclenchant des SMS, par appareil / heure
+const WAIT_BLAST_MAX   = 10;                // personnes prévenues d'un coup quand c'est urgent
+const WAIT_BLAST_MIN   = 60;                // à moins d'1 h du créneau : tout le monde en même temps
+const WAIT_MIN_LEAD    = 15;                // à moins de 15 min : trop tard pour proposer
+const WAIT_DAY_START   = 8 * 60;            // pas de SMS avant 8h…
+const WAIT_DAY_END     = 22 * 60;           // … ni après 22h
+const WAIT_GRACE_MS    = 30e3;              // tolérance avant de passer au suivant
+
+const isWaitHour = (now) => now.minutes >= WAIT_DAY_START && now.minutes < WAIT_DAY_END;
+const offerMinutes = (mins) => mins > 180 ? 15 : mins > 90 ? 10 : 5;
+const partOk = (part, time) => part === 'am' ? parseInt(time, 10) < 14 : part === 'pm' ? parseInt(time, 10) >= 14 : true;
+const cutKey = (key) => { const u = key.indexOf('_'); return { date: key.slice(0, u), time: key.slice(u + 1) }; };
+const SLOT_KEY = /^\d{4}-\d{2}-\d{2}_\d{2}:\d{2}$/;
+
+const waitId   = (env, date, tel) => sign(env, 'wait', date + '|' + tel, 10);
+const waitWho  = (env, id) => sign(env, 'who', id, 10);          // empreinte publique d'un inscrit
+const waitCode = (date, id) => date.slice(2).replace(/-/g, '') + id;
+function parseWaitCode(code) {
+  const m = /^(\d{2})(\d{2})(\d{2})([a-z0-9]{10})$/.exec(String(code || ''));
+  return m ? { date: '20' + m[1] + '-' + m[2] + '-' + m[3], id: m[4] } : null;
+}
+async function waitGet(env, date, id) {
+  const r = await env.SUBS.getWithMetadata('wl:' + date + ':' + id);
+  return r && r.metadata ? { ...r.metadata, date, id, who: await waitWho(env, id) } : null;
+}
+async function waitPut(env, date, id, meta) {
+  const ttl = Math.max(0, dayGap(parisNow().date, date)) * 86400 + 30 * 3600;
+  await env.SUBS.put('wl:' + date + ':' + id, '1', { metadata: meta, expirationTtl: ttl });
+}
+async function waitList(env, date) {         // date vide = toutes les journées
+  const r = await env.SUBS.list({ prefix: 'wl:' + (date ? date + ':' : '') });
+  const out = [];
+  for (const k of r.keys) {
+    const p = k.name.split(':');
+    if (k.metadata) out.push({ ...k.metadata, date: p[1], id: p[2], who: await waitWho(env, p[2]) });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/* ---- accès Firebase ---- */
+const fbUrl = (env, key) => env.FIREBASE_DB_URL.replace(/\/$/, '') + '/slots/' + encodeURIComponent(key) + '.json';
+async function slotGet(env, key) {
+  const r = await fetch(fbUrl(env, key), { headers: { 'X-Firebase-ETag': 'true' } });
+  if (!r.ok) throw new Error('firebase ' + r.status);
+  return { slot: await r.json(), etag: r.headers.get('ETag') };
+}
+async function slotDelete(env, key, etag) {  // ne supprime que si rien n'a changé depuis la lecture
+  const r = await fetch(fbUrl(env, key), { method: 'DELETE', headers: { 'if-match': etag } });
+  return r.ok;
+}
+async function slotCreate(env, key, slot) {
+  const r = await fetch(fbUrl(env, key), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(slot) });
+  return r.ok;
+}
+async function slotsFrom(env, from, to) {
+  const q = '?orderBy=' + encodeURIComponent('"$key"') + '&startAt=' + encodeURIComponent('"' + from + '"')
+    + (to ? '&endAt=' + encodeURIComponent('"' + to + '"') : '');
+  const r = await fetch(env.FIREBASE_DB_URL.replace(/\/$/, '') + '/slots.json' + q);
+  if (!r.ok) throw new Error('firebase ' + r.status);
+  return (await r.json()) || {};
+}
+
+/* ---- mise de côté signée ---- */
+const holdSig = (env, key, h) => sign(env, 'hold', [key, h.st, h.who, h.until, h.tried].join('|'), 16);
+async function makeHold(env, key, st, who, until, tried) {
+  const h = { name: '', service: "Liste d'attente", serviceNo: 'W', blocked: true, hold: true, ts: Date.now(),
+    st, who: who || '-', until: until || 0, tried: tried.join(',') || '-' };
+  h.sig = await holdSig(env, key, h);
+  return h;
+}
+const isHold = async (env, key, s) => !!(s && s.hold && s.sig) && s.sig === await holdSig(env, key, s);
+const triedOf = (h) => (!h.tried || h.tried === '-') ? [] : String(h.tried).split(',');
+
+/* Propose le créneau `key` (lu avec cet `etag`) à la personne suivante de la liste.
+   Personne à prévenir -> le créneau redevient libre pour tout le monde.
+   `st` = état actuel si le créneau est déjà mis de côté. */
+async function offerNext(env, key, etag, tried, st) {
+  const { date, time } = cutKey(key);
+  tried = tried.slice();
+  for (let guard = 0; guard < 5; guard++) {
+    const now = parisNow(), mins = minutesUntil(key, now);
+    const free = async () => { await slotDelete(env, key, etag); return { ok: true, held: false }; };
+    if (mins < WAIT_MIN_LEAD || !env.SMS_SENDER || !env.BREVO_API_KEY) return free();
+    const cands = (await waitList(env, date))
+      .filter(e => partOk(e.part, time) && tried.indexOf(e.who) < 0 && (e.sms || 0) < WAIT_MAX_SMS);
+    if (!cands.length) return free();
+
+    if (!isWaitHour(now)) {                                     // la nuit : on garde, on proposera à 8h
+      if (st === 'wait') return { ok: true, held: true };
+      if (!(await slotDelete(env, key, etag))) return { ok: false, held: true };
+      return { ok: true, held: await slotCreate(env, key, await makeHold(env, key, 'wait', '', 0, tried)) };
+    }
+
+    const urgent = mins <= WAIT_BLAST_MIN;
+    let picks;
+    if (urgent) picks = cands.slice(0, WAIT_BLAST_MAX);
+    else {                                                      // pas deux propositions en même temps à la même personne
+      const day = await slotsFrom(env, date + '_', date + '_~');
+      const busy = [];
+      for (const k in day) if (k !== key && day[k].st === 'offer' && day[k].until > Date.now() && await isHold(env, k, day[k])) busy.push(day[k].who);
+      const p = cands.find(e => busy.indexOf(e.who) < 0);
+      picks = p ? [p] : [];
+    }
+    if (!picks.length) return free();
+
+    const until = Date.now() + (urgent ? Math.min(15, mins - 5) : offerMinutes(mins)) * 60e3;
+    const hold = await makeHold(env, key, urgent ? 'all' : 'offer', urgent ? '' : picks[0].who, until, tried);
+    if (!(await slotDelete(env, key, etag))) return { ok: false, held: true };   // quelqu'un a agi avant nous
+    if (!(await slotCreate(env, key, hold))) return { ok: false, held: false };
+
+    let sent = 0;
+    for (const e of picks) {
+      const cur = await waitGet(env, date, e.id);               // retiré entre-temps ? on ne le recrée pas
+      if (cur) {
+        const { date: _d, id: _i, who: _w, ...meta } = cur;
+        await waitPut(env, date, e.id, { ...meta, sms: (cur.sms || 0) + 1 });
+        const r = await sendBrevoSms(e.tel, waitSms(date, time, now.date, urgent ? 0 : until, waitCode(date, e.id), env), env);
+        if (r.ok) { sent++; continue; }
+        await noteSmsError(r, "liste d'attente", env);
+      }
+      tried.push(e.who);
+    }
+    if (sent) return { ok: true, held: true, notified: sent };
+    ({ etag } = await slotGet(env, key));                       // aucun SMS parti : personne suivante
+  }
+  await slotDelete(env, key, etag);
+  return { ok: true, held: false };
+}
+
+/* Texte du SMS. Mêmes contraintes que le rappel : ni emoji ni « ô/ê/â/À », 160 caractères max. */
+function waitSms(date, time, todayIso, until, code, env) {
+  const d = date.split('-');
+  const site = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '').replace(/^https?:\/\//, '');
+  const jour = date === todayIso ? "aujourd'hui" : 'le ' + d[2] + '/' + d[1];
+  const p = until ? parisNow(new Date(until)).minutes : 0;
+  const fin = String(Math.floor(p / 60)).padStart(2, '0') + 'h' + String(p % 60).padStart(2, '0');
+  return "Blade Society\nUn créneau s'est libéré " + jour + ' à ' + frTimeFR(time) + '.\n'
+    + (until ? "Il est à vous jusqu'à " + fin + ' : ' : 'Premier arrivé, premier servi : ')
+    + site + '/?w=' + code;
+}
+
+/* Passage du Cron : fait avancer les créneaux mis de côté. */
+async function waitTick(env) {
+  if (!env.FIREBASE_DB_URL) return;
+  const now = parisNow();
+  const slots = await slotsFrom(env, now.date);
+  let done = 0;
+  for (const key in slots) {
+    if (!slots[key] || !slots[key].hold || done >= 3) continue;      // 3 par passage : limite d'appels du Worker
+    if (slots[key].st === 'wait' && !isWaitHour(now)) continue;
+    if (slots[key].st !== 'wait' && slots[key].until + WAIT_GRACE_MS > Date.now()) continue;
+    const { slot, etag } = await slotGet(env, key);                  // relu avec son ETag
+    if (!(await isHold(env, key, slot)) || slot.until !== slots[key].until) continue;
+    done++;
+    await waitAdvance(env, key, slot, etag);
+  }
+}
+async function waitAdvance(env, key, slot, etag) {
+  if (slot.st === 'all') return slotDelete(env, key, etag);          // tout le monde a été prévenu : on rouvre au public
+  const tried = triedOf(slot);
+  if (slot.st === 'offer') tried.push(slot.who);
+  return offerNext(env, key, etag, tried, slot.st);
+}
+// la proposition en cours pour cette personne (ou null)
+async function waitOfferFor(env, e) {
+  const day = await slotsFrom(env, e.date + '_', e.date + '_~');
+  const now = parisNow();
+  for (const key of Object.keys(day).sort()) {
+    const s = day[key];
+    if (!s.hold || minutesUntil(key, now) <= 0 || !(await isHold(env, key, s))) continue;
+    if ((s.st === 'offer' && s.who === e.who) || (s.st === 'all' && partOk(e.part, cutKey(key).time) && triedOf(s).indexOf(e.who) < 0)) return { key, hold: s };
+  }
+  return null;
+}
+async function waitDecline(env, e, key) {
+  const { slot, etag } = await slotGet(env, key);
+  if (slot && slot.st === 'offer' && slot.who === e.who && await isHold(env, key, slot)) await waitAdvance(env, key, slot, etag);
+}
+
+async function waitRoutes(path, req, env, ctx, cors) {
+  const b = await req.json();
+  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  const over = async (prefix, max) => {
+    const n = parseInt((await env.SUBS.get(prefix + ip)) || '0', 10);
+    if (n >= max) return true;
+    await env.SUBS.put(prefix + ip, String(n + 1), { expirationTtl: 3600 });
+    return false;
+  };
+
+  /* --- inscription {date, name, phone, email, serviceNo, service, price, part, proof} --- */
+  if (path === '/wait/join') {
+    const date = String(b.date || ''), tel = normalizeFrPhone(b.phone);
+    const name = String(b.name || '').trim().slice(0, 50), email = String(b.email || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || dayGap(parisNow().date, date) < 0 || dayGap(parisNow().date, date) > 400) return reply({ error: 'bad_date' }, 400, cors);
+    if (!tel || name.length < 2 || email.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return reply({ error: 'bad_request' }, 400, cors);
+    if (!(await proofOk(env, tel, b.proof)) && !(await env.SUBS.get('verified:' + tel))) return reply({ error: 'not_verified' }, 403, cors);
+    if (await over('wj:', WAIT_JOIN_PER_IP)) return reply({ error: 'too_many' }, 429, cors);
+    const id = await waitId(env, date, tel);
+    const old = await waitGet(env, date, id);
+    const list = await waitList(env, date);
+    if (!old && list.length >= WAIT_MAX_PER_DAY) return reply({ error: 'full' }, 409, cors);
+    const at = old ? old.at : Date.now();                            // se réinscrire ne fait pas perdre sa place
+    await waitPut(env, date, id, {
+      name, tel, email, at, sms: old ? (old.sms || 0) : 0,
+      part: ['am', 'pm'].indexOf(b.part) >= 0 ? b.part : 'all',
+      no: String(b.serviceNo || '').slice(0, 4), service: String(b.service || '').slice(0, 60), price: String(b.price || '').slice(0, 12),
+    });
+    return reply({ ok: true, code: waitCode(date, id), position: list.filter(e => e.id !== id && e.at < at).length + 1 }, 200, cors);
+  }
+
+  /* --- liste complète, pour le planning de Giovany --- */
+  if (path === '/wait/list') {
+    if (!(await isBarber(b.pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
+    const today = parisNow().date;
+    const list = (await waitList(env, '')).filter(e => e.date >= today).map(e => ({
+      code: waitCode(e.date, e.id), who: e.who, date: e.date, name: e.name, phone: e.tel.replace(/^33/, '0'),
+      service: e.service, part: e.part, at: e.at,
+    }));
+    return reply({ ok: true, list }, 200, cors);
+  }
+
+  /* --- libération d'un créneau {key, tok, offer} : remplace la suppression directe dans Firebase --- */
+  if (path === '/wait/release') {
+    const key = String(b.key || '');
+    if (!SLOT_KEY.test(key)) return reply({ error: 'bad_key' }, 400, cors);
+    const barber = await isBarber(b.pw, env);
+    const { slot, etag } = await slotGet(env, key);
+    if (!slot) return reply({ ok: true, held: false }, 200, cors);
+    if (!barber && (slot.blocked || (slot.tok && slot.tok !== b.tok))) return reply({ error: 'unauthorized' }, 401, cors);
+    if (b.offer === false || (!barber && await over('wf:', WAIT_FREE_PER_IP))) {
+      return reply({ ok: await slotDelete(env, key, etag), held: false }, 200, cors);
+    }
+    return reply(await offerNext(env, key, etag, [], ''), 200, cors);
+  }
+
+  /* --- actions d'un inscrit, identifié par le code de son SMS --- */
+  const c = parseWaitCode(b.code);
+  if (!c) return reply({ error: 'bad_code' }, 400, cors);
+  const e = await waitGet(env, c.date, c.id);
+  if (!e) return reply({ error: 'gone' }, 404, cors);
+
+  if (path === '/wait/info') {
+    const o = await waitOfferFor(env, e);
+    return reply({ ok: true, date: e.date, part: e.part, service: e.service, price: e.price,
+      offer: o ? { key: o.key, all: o.hold.st === 'all', until: o.hold.until } : null }, 200, cors);
+  }
+  if (path === '/wait/decline') {
+    if (SLOT_KEY.test(String(b.key || ''))) await waitDecline(env, e, b.key);
+    return reply({ ok: true }, 200, cors);
+  }
+  if (path === '/wait/leave') {
+    const o = await waitOfferFor(env, e);
+    await env.SUBS.delete('wl:' + e.date + ':' + e.id);
+    if (o) await waitDecline(env, e, o.key);
+    return reply({ ok: true }, 200, cors);
+  }
+  if (path === '/wait/accept') {
+    const key = String(b.key || '');
+    if (!SLOT_KEY.test(key) || cutKey(key).date !== e.date) return reply({ error: 'bad_key' }, 400, cors);
+    const { slot, etag } = await slotGet(env, key);
+    const mine = slot && minutesUntil(key, parisNow()) > 0 && await isHold(env, key, slot)
+      && ((slot.st === 'offer' && slot.who === e.who) || (slot.st === 'all' && partOk(e.part, cutKey(key).time)));
+    if (!mine) return reply({ error: 'too_late' }, 409, cors);
+    const tok = await sign(env, 'tok', key + '|' + e.id + '|' + Date.now(), 10);
+    const booking = { name: e.name, service: e.service || 'Rendez-vous', serviceNo: e.no, price: e.price, ts: Date.now(), tok };
+    if (!(await slotDelete(env, key, etag)) || !(await slotCreate(env, key, booking))) return reply({ error: 'too_late' }, 409, cors);
+
+    // rendez-vous pris : la suite ne doit jamais faire échouer la réponse
+    const phone = e.tel.replace(/^33/, '0'), { date, time } = cutKey(key);
+    const after = async () => {
+      const safe = async (f) => { try { await f(); } catch (err) {} };
+      await safe(() => saveContactKV(env, key, { phone, name: e.name, email: e.email }));
+      await safe(() => env.SUBS.delete('wl:' + e.date + ':' + e.id));
+      await safe(() => logHistoryKV(env, { type: 'created', source: 'waitlist', key, name: e.name, service: e.service, price: e.price }));
+      const site = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '') + '/';
+      const q = encodeURIComponent;
+      if (env.SENDER_EMAIL) await safe(() => sendBrevoEmail({
+        to_email: e.email, to_name: e.name, service: e.service, price: e.price, date: prettyDateFR(date), slot: frTimeFR(time),
+        manage_url: site + '?rdv=' + q(key) + '&t=' + q(tok) + '&e=' + q(e.email) + '&p=' + q(phone),
+      }, env));
+      await safe(() => pushToBarber(env, "Blade Society — créneau repris (liste d'attente)",
+        prettyDateFR(date) + ' à ' + time + ' · ' + (e.service || 'RDV') + '\n' + e.name));
+    };
+    ctx.waitUntil(after());
+    return reply({ ok: true, booking: { key, tok, date, time, name: e.name, email: e.email, phone, service: e.service, serviceNo: e.no, price: e.price } }, 200, cors);
+  }
+  return reply({ error: 'not found' }, 404, cors);
+}
+
+/* Preuve de vérification remise au site après un code SMS correct (valable 15 min) :
+   évite de relire dans le KV un numéro qui vient tout juste d'y être écrit. */
+async function makeProof(env, tel) { const t = Date.now() + 15 * 60e3; return t + '.' + await sign(env, 'proof', tel + '|' + t, 24); }
+async function proofOk(env, tel, proof) {
+  const m = /^(\d{13})\.([a-z0-9]{24})$/.exec(String(proof || ''));
+  return !!m && +m[1] > Date.now() && m[2] === await sign(env, 'proof', tel + '|' + m[1], 24);
+}
+
+/* ---------- écritures partagées (routes du site + liste d'attente) ---------- */
+async function saveContactKV(env, key, c) {
+  const map = JSON.parse((await env.SUBS.get('contacts')) || '{}');
+  map[key] = { phone: c.phone || '', name: c.name || '', email: c.email || '' };
+  await env.SUBS.put('contacts', JSON.stringify(map));
+}
+async function logHistoryKV(env, b) {
+  const cut = (k) => { const s = String(k || ''); return s.indexOf('_') > 0 ? cutKey(s) : { date: '', time: '' }; };
+  const cur = cut(b.key), old = cut(b.oldKey);
+  const arr = JSON.parse((await env.SUBS.get('history')) || '[]');
+  arr.push({
+    at: Date.now(), type: b.type,
+    source: ['barber', 'waitlist'].indexOf(b.source) >= 0 ? b.source : 'client',
+    date: cur.date, time: cur.time,
+    name: String(b.name || '').slice(0, 60), service: String(b.service || '').slice(0, 60), price: String(b.price || '').slice(0, 20),
+    oldDate: old.date, oldTime: old.time,
+  });
+  await env.SUBS.put('history', JSON.stringify(arr.slice(-1000)));       // borne la taille du journal
+}
+async function pushToBarber(env, title, body, url) {
+  const raw = await env.SUBS.get('barber');
+  if (!raw) return null;
+  const res = await sendPush(JSON.parse(raw), JSON.stringify({ title, body, url: url || '/#planning' }), env);
+  if (res.status === 404 || res.status === 410) await env.SUBS.delete('barber');   // abonnement expiré
+  return res;
 }
 
 /* ---------- Cloudinary (upload signé : le secret reste dans le Worker) ---------- */
