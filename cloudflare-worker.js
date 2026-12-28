@@ -68,6 +68,8 @@ export default {
         }
         return reply({ ok: true, token: await makeSession(env) }, 200, cors);
       }
+      /* ====== Comptes clients (voir plus bas) ====== */
+      if (url.pathname.indexOf('/account/') === 0 && req.method === 'POST') return await accountRoutes(url.pathname, req, env, cors);
       /* ====== Liste d'attente (voir plus bas) ====== */
       if (url.pathname.indexOf('/wait/') === 0 && req.method === 'POST') {
         if (!env.FIREBASE_DB_URL) return reply({ error: 'not configured' }, 503, cors);
@@ -814,30 +816,134 @@ async function isBarber(auth, env) {
 }
 
 /* =====================================================================
+   COMPTES CLIENTS (sans mot de passe)
+   Le client tape son email, reçoit un code à 6 chiffres, et reste connecté un an.
+   - KV "ac:<id>" = {first, last, phone, email, at} ; id = empreinte de l'email.
+     Effacé après 3 ans sans visite, ou à la demande depuis le site.
+   - KV "ap:<id>" = appareils à notifier (3 max).
+   - Le code n'est stocké nulle part : le site garde un « défi » signé que le serveur recalcule.
+   ===================================================================== */
+const AC_CODE_MIN  = 10;                    // validité d'un code (minutes)
+const AC_TOKEN_MS  = 365 * 86400e3;         // durée de connexion
+const AC_TTL_S     = 3 * 365 * 86400;       // conservation sans visite
+const acMail = (v) => { const m = String(v || '').trim().toLowerCase(); return m.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m) ? m : ''; };
+const acId   = (env, mail) => sign(env, 'ac', mail, 16);
+async function acToken(env, id) { const exp = Date.now() + AC_TOKEN_MS; return exp + '.' + id + '.' + await sign(env, 'acs', id + '|' + exp, 32); }
+async function acFrom(env, token) {          // jeton -> id du compte ('' si invalide)
+  const m = /^(\d{13})\.([a-z0-9]{16})\.([a-z0-9]{32})$/.exec(String(token || ''));
+  return m && +m[1] > Date.now() && m[3] === await sign(env, 'acs', m[2] + '|' + m[1], 32) ? m[2] : '';
+}
+const acChallenge = (env, id, code, exp, nonce) => sign(env, 'acc', [id, code, exp, nonce].join('|'), 32);
+const acPut  = (env, id, a) => env.SUBS.put('ac:' + id, JSON.stringify(a), { expirationTtl: AC_TTL_S });
+const acSubs = async (env, id) => JSON.parse((await env.SUBS.get('ap:' + id)) || '[]');
+const acSubsPut = (env, id, l) => l.length ? env.SUBS.put('ap:' + id, JSON.stringify(l.slice(0, 3)), { expirationTtl: AC_TTL_S }) : env.SUBS.delete('ap:' + id);
+function cleanSub(s) {                       // abonnement de notification valide, ou null
+  const k = (s && s.keys) || {};
+  return s && isPushEndpoint(s.endpoint) && /^[\w-]{80,100}=*$/.test(k.p256dh || '') && /^[\w-]{20,30}=*$/.test(k.auth || '')
+    ? { endpoint: s.endpoint, keys: { p256dh: k.p256dh, auth: k.auth } } : null;
+}
+
+async function accountRoutes(path, req, env, cors) {
+  const b = await req.json();
+  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  const count = async (k) => parseInt((await env.SUBS.get(k)) || '0', 10);
+  const over = async (k, max) => {
+    const n = await count(k);
+    if (n >= max) return true;
+    await env.SUBS.put(k, String(n + 1), { expirationTtl: 3600 });
+    return false;
+  };
+
+  /* --- envoi du code {email} --- */
+  if (path === '/account/code') {
+    const mail = acMail(b.email);
+    if (!mail) return reply({ error: 'bad_email' }, 400, cors);
+    if (!env.BREVO_API_KEY || !env.SENDER_EMAIL) return reply({ error: 'not configured' }, 503, cors);
+    const id = await acId(env, mail);
+    if (await over('aci:' + ip, 10) || await over('ace:' + id, 5)) return reply({ error: 'too_many' }, 429, cors);
+    const rnd = crypto.getRandomValues(new Uint32Array(3));
+    const code = String(100000 + rnd[0] % 900000), nonce = rnd[1].toString(36) + rnd[2].toString(36), exp = Date.now() + AC_CODE_MIN * 60e3;
+    const r = await postBrevoEmail({ email: mail, name: '', subject: code + ' : ton code Blade Society',
+      html: mailShell(`<p style="color:#555;font-size:15px;line-height:1.5;margin:0 0 14px;text-align:center">Voici ton code pour te connecter&nbsp;:</p>
+          <p style="color:#1a1a1a;font-size:34px;letter-spacing:.2em;font-weight:700;margin:0 0 14px;text-align:center">${code}</p>
+          <p style="color:#777;font-size:13px;line-height:1.5;margin:0;text-align:center">Valable ${AC_CODE_MIN} minutes. Si tu n'as rien demandé, ignore cet email.</p>`),
+      text: 'Ton code Blade Society : ' + code + '\nValable ' + AC_CODE_MIN + " minutes. Si tu n'as rien demandé, ignore cet email." }, env);
+    if (!r.ok) return reply({ error: 'mail_failed' }, 502, cors);
+    return reply({ ok: true, challenge: [exp, nonce, await acChallenge(env, id, code, exp, nonce)].join('.') }, 200, cors);
+  }
+  /* --- contrôle du code {email, code, challenge} -> jeton + compte s'il existe --- */
+  if (path === '/account/verify') {
+    const mail = acMail(b.email), code = String(b.code || '').replace(/\D/g, '');
+    const m = /^(\d{13})\.([a-z0-9]{2,14})\.([a-z0-9]{32})$/.exec(String(b.challenge || ''));
+    if (!mail || code.length !== 6 || !m) return reply({ error: 'bad_request' }, 400, cors);
+    if (+m[1] < Date.now()) return reply({ error: 'expired' }, 400, cors);
+    if (await count('acv:' + ip) >= 20 || await count('acf:' + m[2]) >= 5) return reply({ error: 'too_many' }, 429, cors);
+    const id = await acId(env, mail);
+    if (m[3] !== await acChallenge(env, id, code, m[1], m[2])) {
+      await over('acv:' + ip, 20); await over('acf:' + m[2], 5);
+      return reply({ error: 'bad_code' }, 400, cors);
+    }
+    return reply({ ok: true, token: await acToken(env, id), account: JSON.parse((await env.SUBS.get('ac:' + id)) || 'null') }, 200, cors);
+  }
+
+  /* --- le reste demande d'être connecté --- */
+  const id = await acFrom(env, b.token);
+  if (!id) return reply({ error: 'unauthorized' }, 401, cors);
+  if (path === '/account/get') {
+    const a = JSON.parse((await env.SUBS.get('ac:' + id)) || 'null');
+    if (!a) return reply({ error: 'not found' }, 404, cors);
+    if (Date.now() - (a.at || 0) > 30 * 86400e3) { a.at = Date.now(); await acPut(env, id, a); }     // repousse l'effacement
+    return reply({ ok: true, account: a }, 200, cors);
+  }
+  if (path === '/account/save') {
+    const mail = acMail(b.email), tel = normalizeFrPhone(b.phone);
+    const first = String(b.first || '').trim().slice(0, 30), last = String(b.last || '').trim().slice(0, 40);
+    if (!mail || await acId(env, mail) !== id || !tel || first.length < 2 || last.length < 1) return reply({ error: 'bad_request' }, 400, cors);
+    if (await over('acw:' + id, 20)) return reply({ error: 'too_many' }, 429, cors);
+    const a = { first, last, phone: tel.replace(/^33/, '0'), email: mail, at: Date.now() };
+    await acPut(env, id, a);
+    return reply({ ok: true, account: a }, 200, cors);
+  }
+  if (path === '/account/push') {            // {sub} active cet appareil ; {sub, off:true} le retire
+    const sub = cleanSub(b.sub);
+    if (!sub) return reply({ error: 'bad_request' }, 400, cors);
+    if (await over('acw:' + id, 20)) return reply({ error: 'too_many' }, 429, cors);
+    const list = (await acSubs(env, id)).filter(x => x.endpoint !== sub.endpoint);
+    await acSubsPut(env, id, b.off ? list : [sub].concat(list));
+    return reply({ ok: true }, 200, cors);
+  }
+  if (path === '/account/delete') {
+    await env.SUBS.delete('ac:' + id);
+    await env.SUBS.delete('ap:' + id);
+    return reply({ ok: true }, 200, cors);
+  }
+  return reply({ error: 'not found' }, 404, cors);
+}
+
+/* =====================================================================
    LISTE D'ATTENTE PAR JOUR
    - Un inscrit = une entrée KV "wl:<date>:<id>", tout est dans les métadonnées (un seul appel
      "list" lit la liste entière). L'entrée s'efface toute seule après la journée.
    - Un créneau libéré n'est pas rendu public : il est remplacé dans Firebase par une mise de
-     côté (hold:true + blocked:true) qui porte l'état de la proposition (à qui, jusqu'à quand).
+     côté (hold:true + blocked:true) qui porte l'état de la proposition (jusqu'à quand, qui a refusé).
      Cette mise de côté est signée : /slots est modifiable par tous, une fausse serait ignorée.
    - Les changements d'état passent par une suppression conditionnelle (ETag) : si deux
      personnes agissent au même instant, une seule gagne.
-   - Le Cron (toutes les minutes) passe au suivant quand le délai est écoulé.
+   - Le Cron (toutes les minutes) rouvre le créneau au public quand le délai est écoulé.
    ===================================================================== */
-const WAIT_MAX_MSG     = 4;                 // propositions max par personne et par journée d'attente
+const WAIT_MAX_MSG     = 8;                 // propositions max par personne et par journée d'attente
 const WAIT_MAX_PER_DAY = 40;                // inscrits max par jour
 const WAIT_JOIN_PER_IP = 10;                // inscriptions max par appareil / heure
 const WAIT_FREE_PER_IP = 10;                // libérations déclenchant des envois, par appareil / heure
-const WAIT_BLAST_MAX   = 10;                // personnes prévenues d'un coup quand c'est urgent
+const WAIT_BLAST_MAX   = 15;                // personnes prévenues d'un coup (limite d'appels du Worker gratuit)
 const WAIT_PUSH_PER_IP = 10;                // activations de notifications max par appareil / heure
-const WAIT_BLAST_MIN   = 90;                // à moins d'1 h 30 du créneau : tout le monde en même temps
+const WAIT_OFFER_MIN   = 15;                // minutes pendant lesquelles la place est réservée à la liste
 const WAIT_MIN_LEAD    = 15;                // à moins de 15 min : trop tard pour proposer
 const WAIT_DAY_START   = 8 * 60;            // pas d'envoi avant 8h…
 const WAIT_DAY_END     = 22 * 60;           // … ni après 22h
-const WAIT_GRACE_MS    = 30e3;              // tolérance avant de passer au suivant
+const WAIT_GRACE_MS    = 30e3;              // tolérance avant de rouvrir au public
 
 const isWaitHour = (now) => now.minutes >= WAIT_DAY_START && now.minutes < WAIT_DAY_END;
-const offerMinutes = (mins) => mins > 180 ? 15 : 10;
 const partOk = (part, time) => part === 'am' ? parseInt(time, 10) < 14 : part === 'pm' ? parseInt(time, 10) >= 14 : true;
 const cutKey = (key) => { const u = key.indexOf('_'); return { date: key.slice(0, u), time: key.slice(u + 1) }; };
 const SLOT_KEY = /^\d{4}-\d{2}-\d{2}_\d{2}:\d{2}$/;
@@ -905,94 +1011,81 @@ async function makeHold(env, key, st, who, until, tried) {
 const isHold = async (env, key, s) => !!(s && s.hold && s.sig) && s.sig === await holdSig(env, key, s);
 const triedOf = (h) => (!h.tried || h.tried === '-') ? [] : String(h.tried).split(',');
 
-/* Propose le créneau `key` (lu avec cet `etag`) à la personne suivante de la liste.
-   Personne à prévenir -> le créneau redevient libre pour tout le monde.
-   `st` = état actuel si le créneau est déjà mis de côté. */
+/* Propose le créneau `key` (lu avec cet `etag`) à TOUS les inscrits disponibles en même temps
+   (demande de Giovany, 28/12/2026) : le premier qui clique a la place. Elle reste réservée à la
+   liste 15 min au plus, puis redevient libre pour tout le monde. Personne à prévenir -> libre aussitôt.
+   `tried` = ceux qui ont déjà dit non ; `st` = état actuel si le créneau est déjà mis de côté. */
 async function offerNext(env, key, etag, tried, st) {
   const { date, time } = cutKey(key);
-  tried = tried.slice();
-  for (let guard = 0; guard < 5; guard++) {
-    const now = parisNow(), mins = minutesUntil(key, now);
-    const free = async () => { await slotDelete(env, key, etag); return { ok: true, held: false }; };
-    if (mins < WAIT_MIN_LEAD || !env.SENDER_EMAIL || !env.BREVO_API_KEY) return free();
-    const cands = (await waitList(env, date))
-      .filter(e => partOk(e.part, time) && tried.indexOf(e.who) < 0 && (e.sms || 0) < WAIT_MAX_MSG);
-    if (!cands.length) return free();
+  const now = parisNow(), mins = minutesUntil(key, now);
+  const free = async (tag) => { await slotDelete(env, key, tag); return { ok: true, held: false }; };
+  if (mins < WAIT_MIN_LEAD || !env.SENDER_EMAIL || !env.BREVO_API_KEY) return free(etag);
+  const picks = (await waitList(env, date))
+    .filter(e => partOk(e.part, time) && tried.indexOf(e.who) < 0 && (e.sms || 0) < WAIT_MAX_MSG).slice(0, WAIT_BLAST_MAX);
+  if (!picks.length) return free(etag);
 
-    if (!isWaitHour(now)) {                                     // la nuit : on garde, on proposera à 8h
-      if (st === 'wait') return { ok: true, held: true };
-      if (!(await slotDelete(env, key, etag))) return { ok: false, held: true };
-      return { ok: true, held: await slotCreate(env, key, await makeHold(env, key, 'wait', '', 0, tried)) };
-    }
+  const night = !isWaitHour(now);                               // la nuit : on garde, on proposera à 8h
+  if (night && st === 'wait') return { ok: true, held: true };
+  const until = night ? 0 : Date.now() + Math.min(WAIT_OFFER_MIN, mins - 5) * 60e3;
+  const hold = await makeHold(env, key, night ? 'wait' : 'all', '', until, tried);
+  if (!(await slotDelete(env, key, etag))) return { ok: false, held: true };     // quelqu'un a agi avant nous
+  if (!(await slotCreate(env, key, hold))) return { ok: false, held: false };
+  if (night) return { ok: true, held: true };
 
-    const urgent = mins <= WAIT_BLAST_MIN;
-    let picks;
-    if (urgent) picks = cands.slice(0, WAIT_BLAST_MAX);
-    else {                                                      // pas deux propositions en même temps à la même personne
-      const day = await slotsFrom(env, date + '_', date + '_~');
-      const busy = [];
-      for (const k in day) if (k !== key && day[k].st === 'offer' && day[k].until > Date.now() && await isHold(env, k, day[k])) busy.push(day[k].who);
-      const p = cands.find(e => busy.indexOf(e.who) < 0);
-      picks = p ? [p] : [];
-    }
-    if (!picks.length) return free();
-
-    const until = Date.now() + (urgent ? Math.min(15, mins - 5) : offerMinutes(mins)) * 60e3;
-    const hold = await makeHold(env, key, urgent ? 'all' : 'offer', urgent ? '' : picks[0].who, until, tried);
-    if (!(await slotDelete(env, key, etag))) return { ok: false, held: true };   // quelqu'un a agi avant nous
-    if (!(await slotCreate(env, key, hold))) return { ok: false, held: false };
-
-    let sent = 0;
-    for (const e of picks) {
+  const sent = await Promise.all(picks.map(async (e) => {
+    try {
       const cur = await waitGet(env, date, e.id);               // retiré entre-temps ? on ne le recrée pas
-      if (cur) {
-        const { date: _d, id: _i, who: _w, ...meta } = cur;
-        await waitPut(env, date, e.id, { ...meta, sms: (cur.sms || 0) + 1 });
-        if (await waitNotify(env, e, date, time, now.date, urgent ? 0 : until)) { sent++; continue; }
-      }
-      tried.push(e.who);
-    }
-    if (sent) return { ok: true, held: true, notified: sent };
-    ({ etag } = await slotGet(env, key));                       // aucun message parti : personne suivante
-  }
-  await slotDelete(env, key, etag);
-  return { ok: true, held: false };
+      if (!cur) return false;
+      const { date: _d, id: _i, who: _w, ...meta } = cur;
+      await waitPut(env, date, e.id, { ...meta, sms: (cur.sms || 0) + 1 });
+    } catch (err) {}                                            // quota KV épuisé : on prévient quand même
+    return waitNotify(env, e, date, time, now.date);
+  }));
+  const n = sent.filter(Boolean).length;
+  if (n) return { ok: true, held: true, notified: n };
+  return free((await slotGet(env, key)).etag);                  // aucun message parti : libre pour tous
 }
 
-/* Prévient une personne : email (toujours) + notification si elle l'a activée. Aucun SMS.
-   Il suffit que l'un des deux parte. `until` = 0 : tout le monde est prévenu en même temps. */
-async function waitNotify(env, e, date, time, todayIso, until) {
-  const url = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '') + '/?w=' + waitCode(date, e.id);
-  const quand = (date === todayIso ? "aujourd'hui" : prettyDateFR(date)) + ' à ' + frTimeFR(time);
-  const p = until ? parisNow(new Date(until)).minutes : 0;
-  const regle = until
-    ? "Il est à vous jusqu'à " + String(Math.floor(p / 60)).padStart(2, '0') + 'h' + String(p % 60).padStart(2, '0') + '.'
-    : 'Premier arrivé, premier servi.';
+/* Prévient une personne : email + notification sur ses appareils si elle l'a activée. Aucun SMS.
+   Il suffit que l'un des deux parte. */
+async function waitNotify(env, e, date, time, todayIso) {
+  const path = '/?w=' + waitCode(date, e.id);
+  const url = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '') + path;
+  const heure = frTimeFR(time).replace(/h00$/, 'h');
+  const jour = date === todayIso ? "aujourd'hui" : prettyDateFR(date).replace(/ \d{4}$/, '').toLowerCase();
+  const titre = e.first ? e.first + ", une place s'est libérée à " + heure : "Une place s'est libérée à " + heure;
   const mail = async () => {
     try {
-      const r = await postBrevoEmail({ email: e.email, name: e.name, subject: 'Un créneau se libère ' + quand + ' — Blade Society',
-        html: waitEmailHtml(e, quand, regle, url),
-        text: ['BLADE SOCIETY', '', 'Bonjour ' + e.name + ',', "Un créneau s'est libéré " + quand + '.', regle, '',
-          'Prendre ce créneau : ' + url, '', 'Pas disponible ? Ouvrez le lien et choisissez « Non merci ».'].join('\n') }, env);
+      const r = await postBrevoEmail({ email: e.email, name: e.name, subject: titre + ' (' + jour + ')', html: waitEmailHtml(e, jour, heure, url),
+        text: ['BLADE SOCIETY', '', 'Salut' + (e.first ? ' ' + e.first : '') + ',', "Une place s'est libérée " + jour + ' à ' + heure + '. Est-ce que tu la veux ?',
+          'Premier arrivé, premier servi.', '', 'Prendre la place : ' + url].join('\n') }, env);
       if (!r.ok) await noteSmsError({ status: r.status, detail: (await r.text().catch(() => '')).slice(0, 300) }, "email liste d'attente", env);
       return r.ok;
     } catch (err) { return false; }
   };
   const push = async () => {
     try {
-      const k = 'wp:' + date + ':' + e.id, raw = await env.SUBS.get(k);
-      if (!raw) return false;
-      const ttl = until ? Math.max(60, Math.round((until - Date.now()) / 1000)) : 900;
-      const r = await sendPush(JSON.parse(raw), JSON.stringify({ title: "Un créneau s'est libéré", body: quand + '\n' + regle, url: '/?w=' + waitCode(date, e.id) }), env, ttl);
-      if (r.status === 404 || r.status === 410) await env.SUBS.delete(k);          // abonnement expiré
-      return r.ok;
+      const k = 'wp:' + date + ':' + e.id, one = JSON.parse((await env.SUBS.get(k)) || 'null');
+      const subs = e.ac ? await acSubs(env, e.ac) : [];
+      if (one && !subs.some(x => x.endpoint === one.endpoint)) subs.unshift(one);
+      const payload = JSON.stringify({ title: titre, body: jour[0].toUpperCase() + jour.slice(1) + '. Est-ce que tu la veux ?\nPremier arrivé, premier servi.', url: path });
+      let ok = false;
+      for (const sub of subs.slice(0, 2)) {                     // 2 appareils max : limite d'appels du Worker
+        const r = await sendPush(sub, payload, env, WAIT_OFFER_MIN * 60);
+        if (r.ok) ok = true;
+        else if (r.status === 404 || r.status === 410) {        // abonnement expiré
+          if (one && one.endpoint === sub.endpoint) await env.SUBS.delete(k);
+          else await acSubsPut(env, e.ac, subs.filter(x => x !== sub && x !== one));
+        }
+      }
+      return ok;
     } catch (err) { return false; }
   };
   const sent = await Promise.all([mail(), push()]);
   return sent[0] || sent[1];
 }
-function waitEmailHtml(e, quand, regle, url) {
-  return `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#0a0a0a;">
+/* habillage commun des petits emails (liste d'attente, code de connexion) */
+const mailShell = (inner) => `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#0a0a0a;">
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#0a0a0a;padding:28px 0">
     <tr><td align="center">
       <table width="100%" cellpadding="0" cellspacing="0" style="max-width:460px;background:#ffffff;border-radius:12px;overflow:hidden;font-family:Arial,Helvetica,sans-serif">
@@ -1000,21 +1093,20 @@ function waitEmailHtml(e, quand, regle, url) {
           <div style="color:#cfc7b3;font-size:22px;letter-spacing:.18em;font-weight:700">BLADE SOCIETY</div>
           <div style="color:#7c776c;font-size:11px;letter-spacing:.22em;margin-top:5px">COIFFEUR · BARBIER</div>
         </td></tr>
-        <tr><td style="padding:30px 30px 0">
-          <p style="color:#1a1a1a;font-size:16px;margin:0 0 10px">Bonjour ${esc(e.name)},</p>
-          <p style="color:#555;font-size:15px;line-height:1.5;margin:0 0 14px">Un créneau s'est libéré&nbsp;:</p>
-          <p style="color:#1a1a1a;font-size:22px;line-height:1.3;font-weight:700;margin:0 0 6px">${esc(quand)}</p>
-          <p style="color:#555;font-size:14px;margin:0 0 16px">${esc(e.service || '')}${e.price ? ' · ' + esc(e.price) : ''}</p>
-          <p style="color:#1a1a1a;font-size:15px;font-weight:700;margin:0">${esc(regle)}</p>
-        </td></tr>
-        <tr><td style="padding:22px 30px 26px" align="center">
-          <a href="${esc(url)}" style="display:inline-block;background:#0a0a0a;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;padding:15px 28px;border-radius:8px">Voir et prendre ce créneau</a>
-          <p style="color:#777;font-size:13px;line-height:1.5;margin:14px 0 0">Pas disponible&nbsp;? Ouvrez le lien et choisissez «&nbsp;Non merci&nbsp;»&nbsp;: la place part tout de suite à la personne suivante.</p>
-        </td></tr>
+        <tr><td style="padding:30px 30px 28px">${inner}</td></tr>
       </table>
     </td></tr>
   </table>
   </body></html>`;
+function waitEmailHtml(e, jour, heure, url) {
+  return mailShell(`
+          <p style="color:#1a1a1a;font-size:16px;margin:0 0 10px">Salut${e.first ? ' ' + esc(e.first) : ''},</p>
+          <p style="color:#555;font-size:15px;line-height:1.5;margin:0 0 14px">Une place s'est libérée&nbsp;:</p>
+          <p style="color:#1a1a1a;font-size:22px;line-height:1.3;font-weight:700;margin:0 0 6px">${esc(jour)} à ${esc(heure)}</p>
+          <p style="color:#555;font-size:14px;margin:0 0 16px">${esc(e.service || '')}${e.price ? ' · ' + esc(e.price) : ''}</p>
+          <p style="color:#1a1a1a;font-size:15px;font-weight:700;margin:0 0 22px">Est-ce que tu la veux&nbsp;? Premier arrivé, premier servi.</p>
+          <p style="text-align:center;margin:0"><a href="${esc(url)}" style="display:inline-block;background:#0a0a0a;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;padding:15px 28px;border-radius:8px">Voir et prendre la place</a></p>
+          <p style="color:#777;font-size:13px;line-height:1.5;margin:14px 0 0;text-align:center">Pas disponible&nbsp;? Tu n'as rien à faire, tu restes sur la liste.</p>`);
 }
 
 /* Passage du Cron : fait avancer les créneaux mis de côté. */
@@ -1031,28 +1123,32 @@ async function waitTick(env) {
     if (!(await isHold(env, key, slot)) || slot.until !== slots[key].until) continue;
     done++;
     await waitAdvance(env, key, slot, etag);
+    if (slot.st === 'wait') break;                                   // une vague d'envois par minute
   }
 }
 async function waitAdvance(env, key, slot, etag) {
-  if (slot.st === 'all') return slotDelete(env, key, etag);          // tout le monde a été prévenu : on rouvre au public
-  const tried = triedOf(slot);
-  if (slot.st === 'offer') tried.push(slot.who);
-  return offerNext(env, key, etag, tried, slot.st);
+  if (slot.st !== 'wait') return slotDelete(env, key, etag);         // tout le monde a été prévenu : on rouvre au public
+  return offerNext(env, key, etag, triedOf(slot), slot.st);
 }
+const holdFor = (s, e, key) => s.st === 'all' && partOk(e.part, cutKey(key).time) && triedOf(s).indexOf(e.who) < 0;
 // la proposition en cours pour cette personne (ou null)
 async function waitOfferFor(env, e) {
   const day = await slotsFrom(env, e.date + '_', e.date + '_~');
   const now = parisNow();
   for (const key of Object.keys(day).sort()) {
     const s = day[key];
-    if (!s.hold || minutesUntil(key, now) <= 0 || !(await isHold(env, key, s))) continue;
-    if ((s.st === 'offer' && s.who === e.who) || (s.st === 'all' && partOk(e.part, cutKey(key).time) && triedOf(s).indexOf(e.who) < 0)) return { key, hold: s };
+    if (s.hold && holdFor(s, e, key) && minutesUntil(key, now) > 0 && await isHold(env, key, s)) return { key, hold: s };
   }
   return null;
 }
+// « Non merci » : on ne lui repropose pas ; si plus personne n'est intéressé, le créneau est rouvert tout de suite
 async function waitDecline(env, e, key) {
   const { slot, etag } = await slotGet(env, key);
-  if (slot && slot.st === 'offer' && slot.who === e.who && await isHold(env, key, slot)) await waitAdvance(env, key, slot, etag);
+  if (!slot || !(await isHold(env, key, slot)) || !holdFor(slot, e, key)) return;
+  const tried = triedOf(slot).concat([e.who]);
+  const left = (await waitList(env, e.date)).some(x => partOk(x.part, cutKey(key).time) && tried.indexOf(x.who) < 0);
+  const hold = await makeHold(env, key, 'all', '', slot.until, tried);
+  if (await slotDelete(env, key, etag) && left) await slotCreate(env, key, hold);
 }
 
 // uniquement les vrais services de notification (Google, Apple, Mozilla, Microsoft)
@@ -1074,7 +1170,7 @@ async function waitRoutes(path, req, env, ctx, cors) {
     return false;
   };
 
-  /* --- inscription {date, name, phone, email, serviceNo, service, price, part, proof} --- */
+  /* --- inscription {date, name, phone, email, serviceNo, service, price, part, proof, first, ac} --- */
   if (path === '/wait/join') {
     const date = String(b.date || ''), tel = normalizeFrPhone(b.phone);
     const name = String(b.name || '').trim().slice(0, 50), email = String(b.email || '').trim();
@@ -1089,6 +1185,7 @@ async function waitRoutes(path, req, env, ctx, cors) {
     const at = old ? old.at : Date.now();                            // se réinscrire ne fait pas perdre sa place
     await waitPut(env, date, id, {
       name, tel, email, at, sms: old ? (old.sms || 0) : 0,
+      first: String(b.first || '').trim().slice(0, 30), ac: await acFrom(env, b.ac),
       part: ['am', 'pm'].indexOf(b.part) >= 0 ? b.part : 'all',
       no: String(b.serviceNo || '').slice(0, 4), service: String(b.service || '').slice(0, 60), price: String(b.price || '').slice(0, 12),
     });
@@ -1126,11 +1223,10 @@ async function waitRoutes(path, req, env, ctx, cors) {
   /* notifications sur l'appareil de l'inscrit {code, sub}. L'inscription n'est pas relue : elle vient
      d'être écrite et le KV peut encore répondre « absente ». Un code inconnu ne sert à rien. */
   if (path === '/wait/push') {
-    const s = b.sub || {}, k = s.keys || {};
-    if (!isPushEndpoint(s.endpoint) || !/^[\w-]{80,100}=*$/.test(k.p256dh || '') || !/^[\w-]{20,30}=*$/.test(k.auth || '')
-      || dayGap(parisNow().date, c.date) < 0 || dayGap(parisNow().date, c.date) > 400) return reply({ error: 'bad_request' }, 400, cors);
+    const sub = cleanSub(b.sub);
+    if (!sub || dayGap(parisNow().date, c.date) < 0 || dayGap(parisNow().date, c.date) > 400) return reply({ error: 'bad_request' }, 400, cors);
     if (await over('wq:', WAIT_PUSH_PER_IP)) return reply({ error: 'too_many' }, 429, cors);
-    await env.SUBS.put('wp:' + c.date + ':' + c.id, JSON.stringify({ endpoint: s.endpoint, keys: { p256dh: k.p256dh, auth: k.auth } }), { expirationTtl: waitTtl(c.date) });
+    await env.SUBS.put('wp:' + c.date + ':' + c.id, JSON.stringify(sub), { expirationTtl: waitTtl(c.date) });
     return reply({ ok: true }, 200, cors);
   }
   const e = await waitGet(env, c.date, c.id);
@@ -1154,13 +1250,17 @@ async function waitRoutes(path, req, env, ctx, cors) {
   if (path === '/wait/accept') {
     const key = String(b.key || '');
     if (!SLOT_KEY.test(key) || cutKey(key).date !== e.date) return reply({ error: 'bad_key' }, 400, cors);
-    const { slot, etag } = await slotGet(env, key);
-    const mine = slot && minutesUntil(key, parisNow()) > 0 && await isHold(env, key, slot)
-      && ((slot.st === 'offer' && slot.who === e.who) || (slot.st === 'all' && partOk(e.part, cutKey(key).time)));
-    if (!mine) return reply({ error: 'too_late' }, 409, cors);
     const tok = await sign(env, 'tok', key + '|' + e.id + '|' + Date.now(), 10);
     const booking = { name: e.name, service: e.service || 'Rendez-vous', serviceNo: e.no, price: e.price, ts: Date.now(), tok };
-    if (!(await slotDelete(env, key, etag)) || !(await slotCreate(env, key, booking))) return reply({ error: 'too_late' }, 409, cors);
+    let won = false;
+    for (let i = 0; i < 3 && !won; i++) {                            // un « Non merci » au même instant réécrit la mise de côté : on relit
+      if (i) await new Promise(r => setTimeout(r, 350));
+      const { slot, etag } = await slotGet(env, key);
+      if (!slot) continue;
+      if (minutesUntil(key, parisNow()) <= 0 || !(await isHold(env, key, slot)) || !holdFor(slot, e, key)) break;
+      won = await slotDelete(env, key, etag) && await slotCreate(env, key, booking);
+    }
+    if (!won) return reply({ error: 'too_late' }, 409, cors);
 
     // rendez-vous pris : la suite ne doit jamais faire échouer la réponse
     const phone = e.tel.replace(/^33/, '0'), { date, time } = cutKey(key);
@@ -1279,7 +1379,10 @@ async function hkdf(salt, ikm, info, length) {
 }
 
 /* ---------- VAPID JWT (ES256) ---------- */
+const jwtCache = new Map();                  // une signature par service et par heure (15 envois d'un coup)
 async function vapidJWT(aud, env) {
+  const hit = jwtCache.get(aud);
+  if (hit && hit.pub === env.VAPID_PUBLIC && hit.until > Date.now()) return hit.jwt;
   const header = { typ: 'JWT', alg: 'ES256' };
   const now = Math.floor(Date.now() / 1000);
   const payload = { aud, exp: now + 12 * 60 * 60, sub: env.VAPID_SUBJECT || 'mailto:contact@bladesociety.fr' };
@@ -1295,7 +1398,9 @@ async function vapidJWT(aud, env) {
   };
   const key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(signingInput));
-  return signingInput + '.' + b64uEnc(sig);
+  const jwt = signingInput + '.' + b64uEnc(sig);
+  jwtCache.set(aud, { jwt, pub: env.VAPID_PUBLIC, until: Date.now() + 3600e3 });
+  return jwt;
 }
 
 /* ---------- chiffrement aes128gcm (RFC 8291) + envoi ---------- */

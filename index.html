@@ -408,6 +408,14 @@
   .confirmed .big.offer-t{font-size:clamp(30px,6vw,52px);line-height:1.15}
   .offer-until{font-family:'Space Mono',monospace;font-size:13px;line-height:1.7;color:var(--ink);margin:0 0 22px}
   .confirmed .ghost{max-width:100%}
+  /* COMPTE CLIENT */
+  .ac-box{border:var(--bw) solid var(--line);border-radius:var(--radius);padding:18px 16px;margin-bottom:10px;text-align:center}
+  .ac-box p{font-family:'Space Mono',monospace;font-size:12.5px;line-height:1.7;color:var(--mut);margin:0 0 14px}
+  .ac-box .btn-chrome{width:100%}
+  .ac-id{font-family:'Space Mono',monospace;font-size:13px;line-height:1.7;color:var(--mut);margin-bottom:18px;overflow-wrap:anywhere}
+  .ac-id b{color:var(--ink);font-size:15px}
+  .ios-help{text-align:left;font-family:'Space Mono',monospace;font-size:12.5px;line-height:1.7;color:var(--mut);margin-bottom:18px}
+  .ios-help b{color:var(--ink)} .ios-help ol{margin:8px 0;padding-left:22px}
   .cfm-acts.col{flex-direction:column}
   .waiters{margin:22px 0 6px}
   .waiters .aslot{grid-template-columns:26px 1fr auto}
@@ -1345,7 +1353,9 @@ const App = {
     adminPwInput:'', cmsUploading:false, cmsError:'', textEdit:null, textSaved:false, modifsOpen:false, planningOpen:false,
     historiqueOpen:false, history:null, historyLoading:false, historyFilter:'all',
     contacts:null, contactsAsk:false,
-    waitOpen:false, waitPart:'all', waitDone:null, otpFor:'book', myWaits:[], offer:null, waiters:null,
+    waitOpen:false, waitPart:'all', waitDone:null, otpFor:'book',
+    account:null, guest:false, acStep:'', acEmail:'', acCode:'', acFirst:'', acLast:'', acPhone:'', acToken:'', acChallenge:'', acErr:'', acBusy:false, acPush:'', acDel:false,
+    myWaits:[], offer:null, waiters:null,
     barberPanel:null, bkName:'', bkPhone:'', bkEmail:'', bkService:null, bkDate:'', bkSlot:null, bkCustom:'', periodFrom:'', periodTo:'', dayActionsOpen:false, scheduleEdit:null,
   },
   MONTHS_AHEAD: 12,   // nombre de mois consultables vers l'avenir
@@ -1528,6 +1538,7 @@ const App = {
     return String(v || '').trim();
   },
   async confirm(){
+    this.acFill();
     const name  = this.fieldValue('name',  this.state.name);
     const phone = this.fieldValue('phone', this.state.phone);
     const email = this.fieldValue('email', this.state.email);
@@ -1771,9 +1782,164 @@ const App = {
     requestAnimationFrame(() => { go(); setTimeout(go, 140); });
   },
 
+  /* ---------------- compte client (sans mot de passe) ----------------
+     Email -> code reçu par email -> connecté sur cet appareil. La réservation et la liste d'attente
+     reprennent alors les coordonnées toutes seules. « Continuer sans compte » reste possible. */
+  async acApi(path, body){
+    try {
+      const r = await fetch(this.cmsUrl('/account/' + path), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      return Object.assign({ status:r.status }, d, { ok: r.ok && !!d.ok });
+    } catch(e){ return { ok:false, status:0 }; }
+  },
+  acStore(token, a){
+    const account = { token, first:a.first, last:a.last, phone:a.phone, email:a.email };
+    try { localStorage.setItem('bs_account', JSON.stringify(account)); } catch(e){}
+    this.state.account = account;
+  },
+  // au démarrage : compte mémorisé, et code en cours de saisie (l'iPhone recharge souvent l'app quand on va lire son email)
+  async acInit(){
+    const s = this.state;
+    try { s.account = JSON.parse(localStorage.getItem('bs_account') || 'null'); s.acPush = localStorage.getItem('bs_ac_push') || ''; } catch(e){}
+    if (!s.account){
+      try {
+        const p = JSON.parse(localStorage.getItem('bs_ac_wait') || 'null');
+        if (p && Date.now() - p.at < 600000){ Object.assign(s, { acEmail:p.email, acChallenge:p.challenge, acStep:'code' }); this.openMyRdv(); }
+      } catch(e){}
+      return;
+    }
+    const token = s.account.token, r = await this.acApi('get', { token });
+    if (!s.account || s.account.token !== token) return;
+    if (r.ok){ this.acStore(token, r.account); this.render(); }
+    else if (r.status === 401) this.acForget();
+    if (s.acPush && s.account) this.acSyncPush();
+  },
+  async acSendCode(){
+    const s = this.state, email = String(s.acEmail || '').trim();
+    if (s.acBusy) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ this.set({ acErr:'Adresse email invalide.' }); return; }
+    this.set({ acBusy:true, acErr:'' });
+    const r = await this.acApi('code', { email });
+    if (!r.ok){ this.set({ acBusy:false, acErr: r.status === 429 ? 'Trop de codes demandés. Réessayez dans une heure, ou continuez sans compte.' : 'Envoi du code impossible pour le moment.' }); return; }
+    try { localStorage.setItem('bs_ac_wait', JSON.stringify({ email, challenge:r.challenge, at:Date.now() })); } catch(e){}
+    this.set({ acBusy:false, acStep:'code', acCode:'', acChallenge:r.challenge });
+  },
+  async acVerify(){
+    const s = this.state;
+    if (s.acBusy) return;
+    if (String(s.acCode || '').length !== 6){ this.set({ acErr:'Entrez les 6 chiffres reçus par email.' }); return; }
+    this.set({ acBusy:true, acErr:'' });
+    const r = await this.acApi('verify', { email:s.acEmail.trim(), code:s.acCode, challenge:s.acChallenge });
+    if (!r.ok){ this.set({ acBusy:false, acErr: r.error === 'expired' ? 'Ce code a expiré. Demandez-en un nouveau.' : r.status === 429 ? 'Trop d’essais. Demandez un nouveau code.'
+      : r.status === 400 ? 'Code incorrect.' : 'Connexion impossible. Réessayez.' }); return; }
+    try { localStorage.removeItem('bs_ac_wait'); } catch(e){}
+    if (r.account){ this.acStore(r.token, r.account); this.set({ acBusy:false, acStep:'', acCode:'', guest:false, error:'' }); return; }
+    this.set({ acBusy:false, acStep:'profile', acToken:r.token, acCode:'' });
+  },
+  async acSave(){
+    const s = this.state, a = s.account;
+    if (s.acBusy) return;
+    const first = s.acFirst.trim(), last = s.acLast.trim();
+    if (first.length < 2 || !last){ this.set({ acErr:'Indiquez votre prénom et votre nom.' }); return; }
+    if (!normalizePhone(s.acPhone)){ this.set({ acErr:'Numéro de téléphone invalide (ex. 06 12 34 56 78).' }); return; }
+    const token = a ? a.token : s.acToken;
+    this.set({ acBusy:true, acErr:'' });
+    const r = await this.acApi('save', { token, email: a ? a.email : s.acEmail, first, last, phone:s.acPhone });
+    if (!r.ok){ this.set({ acBusy:false, acErr:'Enregistrement impossible pour le moment. Réessayez.' }); return; }
+    this.acStore(token, r.account);
+    this.set({ acBusy:false, acStep:'', acToken:'', guest:false, error:'' });
+  },
+  acEdit(){ const a = this.state.account; if (a) this.set({ acStep:'profile', acFirst:a.first, acLast:a.last, acPhone:a.phone, acErr:'' }); },
+  acForget(){
+    try { ['bs_account', 'bs_ac_push', 'bs_ac_wait'].forEach(k => localStorage.removeItem(k)); } catch(e){}
+    this.set({ account:null, acPush:'', acStep:'', acEmail:'', acCode:'', acFirst:'', acLast:'', acPhone:'', acErr:'', acDel:false });
+  },
+  async acLogout(){                                     // cet appareil ne doit plus recevoir les notifications du compte
+    const a = this.state.account;
+    if (a && this.state.acPush){
+      try { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+        if (sub) await this.acApi('push', { token:a.token, sub, off:true }); } catch(e){}
+    }
+    this.acForget();
+  },
+  async acDelete(){
+    if (!this.state.acDel){ this.set({ acDel:true }); return; }
+    const r = await this.acApi('delete', { token:this.state.account.token });
+    if (r.ok || r.status === 401) this.acForget(); else this.set({ acErr:'Suppression impossible pour le moment. Réessayez.' });
+  },
+  // l'abonnement de l'appareil peut changer tout seul : on le renvoie au serveur s'il est différent
+  async acSyncPush(){
+    try {
+      const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+      if (sub && sub.endpoint === this.state.acPush) return;
+      try { localStorage.removeItem('bs_ac_push'); } catch(e){}
+      this.set({ acPush:'' });
+      if (Notification.permission === 'granted') this.enableWaitPush('', true);
+    } catch(e){}
+  },
+  // coordonnées du compte -> champs utilisés par la réservation et la liste d'attente
+  acFill(){
+    const a = this.state.account;
+    if (a && !this.state.guest) Object.assign(this.state, { name:a.first + ' ' + a.last, phone:a.phone, email:a.email });
+  },
+  acHtml(){
+    const s = this.state, err = s.acErr ? `<div class="err">! ${esc(s.acErr)}</div>` : '';
+    if (s.acStep === 'profile') return `<div class="inputs">
+          <input data-act="acFirst" value="${esc(s.acFirst)}" placeholder="PRÉNOM" aria-label="Prénom" autocomplete="given-name">
+          <input data-act="acLast" value="${esc(s.acLast)}" placeholder="NOM" aria-label="Nom" autocomplete="family-name">
+          <input data-act="acPhone" value="${esc(s.acPhone)}" placeholder="TÉLÉPHONE" aria-label="Téléphone" inputmode="tel" autocomplete="tel">
+        </div>${err}
+        <button class="submit" data-act="acSave">${s.acBusy ? 'Enregistrement…' : s.account ? 'Enregistrer' : 'Créer mon compte'}</button>
+        ${s.account ? `<div class="otp-links"><button class="lnk" data-act="acBack">Annuler</button></div>` : ''}`;
+    if (s.acStep === 'code') return `<p class="otp-help" style="margin-top:0">Code à 6 chiffres envoyé à <b>${esc(s.acEmail)}</b>. Regardez aussi dans les indésirables.</p>
+        <div class="inputs"><input class="otp-input" data-act="acCode" value="${esc(s.acCode)}" placeholder="• • • • • •" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Code reçu par email"></div>${err}
+        <button class="submit" data-act="acVerify">${s.acBusy ? 'Vérification…' : 'Valider le code'}</button>
+        <div class="otp-links"><button class="lnk" data-act="acSendCode">Renvoyer un code</button><button class="lnk" data-act="acBack">Changer d’email</button></div>`;
+    return `<p class="otp-help" style="margin-top:0">Entrez votre email : vous recevez un code, sans mot de passe. Ensuite, vous n’aurez plus à retaper vos informations.</p>
+        <div class="inputs"><input data-act="acEmail" value="${esc(s.acEmail)}" placeholder="ADRESSE EMAIL" aria-label="Adresse email" inputmode="email" autocomplete="email"></div>${err}
+        <button class="submit" data-act="acSendCode">${s.acBusy ? 'Envoi…' : 'Recevoir mon code'}</button>`;
+  },
+  // bloc « coordonnées » commun à la réservation et à la liste d'attente
+  coordsHtml(act, label){
+    const s = this.state, a = s.account, err = s.error ? `<div class="err">! ${esc(s.error)}</div>` : '';
+    const go = `${err}<button class="submit" data-act="${act}">${label}</button>`;
+    if (!CFG.PUSH_ENDPOINT || (s.guest && !a)) return `<div class="inputs">
+          <input data-act="name" value="${esc(s.name)}" placeholder="NOM & PRÉNOM" autocomplete="name">
+          <input data-act="phone" value="${esc(s.phone)}" placeholder="TÉLÉPHONE" inputmode="tel" autocomplete="tel">
+          <input data-act="email" value="${esc(s.email)}" placeholder="ADRESSE EMAIL" inputmode="email" autocomplete="email">
+        </div>${go}
+        ${CFG.PUSH_ENDPOINT ? `<div class="otp-links"><button class="lnk" data-act="acUse">Me connecter ou créer un compte</button></div>` : ''}`;
+    if (a && !s.acStep) return `<div class="ac-id"><b>${esc(a.first)} ${esc(a.last)}</b><br>${esc(a.phone)}<br>${esc(a.email)}</div>${go}
+        <div class="otp-links"><button class="lnk" data-act="acEdit">Modifier mes infos</button><button class="lnk" data-act="acLogout">Ce n’est pas moi</button></div>`;
+    return `${err}${this.acHtml()}${a ? '' : `<div class="otp-links"><button class="lnk" data-act="acGuest">Continuer sans compte</button></div>`}`;
+  },
+  // iPhone / iPad hors app installée : Apple y interdit les notifications
+  iosBrowser(){ return (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
+    && !(navigator.standalone || matchMedia('(display-mode: standalone)').matches); },
+  pushHtml(code, on){
+    const s = this.state;
+    if (on) return `<p>Notifications activées sur cet appareil.</p>`;
+    if (this.iosBrowser()) return `<div class="ios-help"><b>Recevoir une notification sur iPhone</b><ol>
+        <li>Touchez le bouton Partager, puis «&nbsp;Sur l’écran d’accueil&nbsp;».</li>
+        <li>Ouvrez Blade Society avec la nouvelle icône.</li>
+        <li>Touchez «&nbsp;Mon compte&nbsp;», sous le planning, et ${s.account ? 'connectez-vous avec le même email' : 'créez votre compte'}.</li>
+        <li>Touchez «&nbsp;Activer les notifications&nbsp;».</li></ol>${s.account ? 'Sinon, vous serez prévenu par email.' : 'Sans compte, vous serez prévenu par email.'}</div>`;
+    return this.canWaitPush() ? `<button class="btn-chrome" data-act="waitpush" data-code="${esc(code)}" style="margin-bottom:12px">Activer les notifications</button>` : '';
+  },
+  renderAccount(){
+    const s = this.state, a = s.account;
+    if (!CFG.PUSH_ENDPOINT) return '';
+    return `<div class="myr-sec">// Mon compte</div><div class="ac-box">${!a || s.acStep ? this.acHtml() : `
+      <div class="ac-id"><b>${esc(a.first)} ${esc(a.last)}</b><br>${esc(a.phone)}<br>${esc(a.email)}</div>
+      ${this.pushHtml('', s.acPush)}
+      ${s.acErr ? `<div class="err">! ${esc(s.acErr)}</div>` : ''}
+      <div class="otp-links"><button class="lnk" data-act="acEdit">Modifier</button><button class="lnk" data-act="acLogout">Me déconnecter</button>
+        <button class="lnk" data-act="acDelete">${s.acDel ? 'Confirmer la suppression' : 'Supprimer mon compte'}</button></div>`}</div>`;
+  },
+
   /* ---------------- liste d'attente ----------------
      Un jour complet reste cliquable : le client s'inscrit, et le Worker le prévient par email
-     (et par notification s'il l'a activée) quand un créneau se libère (lien ?w=code, valable quelques minutes puis au suivant). */
+     (et par notification s'il l'a activée) quand un créneau se libère (lien ?w=code ; tous prévenus en même temps, le premier qui clique a la place). */
   async waitApi(path, body){
     try {
       const r = await fetch(this.cmsUrl('/wait/' + path), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -1802,6 +1968,7 @@ const App = {
   partLabel(p){ return p === 'am' ? 'matin' : p === 'pm' ? 'après-midi' : 'toute la journée'; },
   async confirmWait(){
     if (this.state.submitting) return;
+    this.acFill();
     const name  = this.fieldValue('name',  this.state.name);
     const phone = this.fieldValue('phone', this.state.phone);
     const email = this.fieldValue('email', this.state.email);
@@ -1820,7 +1987,8 @@ const App = {
     if (!svc || !date){ this.set({ submitting:false }); return; }
     this.set({ submitting:true, error:'', otpStep:false });
     const r = await this.waitApi('join', { date, name:s.name.trim(), phone:tel, email:s.email.trim(), part:s.waitPart,
-      serviceNo:svc.no, service:svc.name, price:svc.price, proof:s.waitProof || '' });
+      serviceNo:svc.no, service:svc.name, price:svc.price, proof:s.waitProof || '',
+      first: s.account && !s.guest ? s.account.first : '', ac: s.account && !s.guest ? s.account.token : '' });
     if (r.status === 403 && !again && this.isPhoneVerified(tel)){   // vérifié il y a trop longtemps : on redemande un code
       try { localStorage.removeItem('bs_verif_' + tel); } catch(e){}
       s.submitting = false;
@@ -1833,15 +2001,14 @@ const App = {
         : 'Inscription impossible pour le moment. Réessayez.' });
       return;
     }
-    this.storeWaits(this.myWaits().filter(w => w.date !== date).concat([{ date, code:r.code, part:s.waitPart, service:svc.name }]));
+    this.storeWaits(this.myWaits().filter(w => w.date !== date).concat([{ date, code:r.code, part:s.waitPart, service:svc.name, ac: !!s.account && !s.guest }]));
     this.set({ submitting:false, waitOpen:false, waitDone:{ date, position:r.position } });
     this.scrollToRes();
     // notifications déjà autorisées sur cet appareil : on les active aussi pour ce jour
-    if (this.canWaitPush() && Notification.permission === 'granted') this.enableWaitPush(r.code, true);
+    if (!s.acPush && this.canWaitPush() && Notification.permission === 'granted') this.enableWaitPush(r.code, true);
   },
-  /* Notification en plus de l'email. Sur iPhone, Apple ne le permet que si le site est ajouté à l'écran
-     d'accueil : ailleurs le bouton n'apparaît pas et l'email suffit. */
   canWaitPush(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && Notification.permission !== 'denied'; },
+  // connecté : l'appareil est rattaché au compte (tous les jours) ; sans compte : à cette inscription seulement
   async enableWaitPush(code, silent){
     if (this._pushBusy) return;
     this._pushBusy = true;
@@ -1849,16 +2016,17 @@ const App = {
     try {
       if (await Notification.requestPermission() !== 'granted') error = 'Notifications refusées. Vous serez prévenu par email.';
       else {
-        const reg = await navigator.serviceWorker.ready;
+        const reg = await navigator.serviceWorker.ready, a = this.state.account;
         const sub = await reg.pushManager.getSubscription()
           || await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: urlB64ToU8(CFG.VAPID_PUBLIC_KEY) });
-        const r = await this.waitApi('push', { code, sub });
+        const r = a ? await this.acApi('push', { token:a.token, sub }) : await this.waitApi('push', { code, sub });
         if (!r.ok) throw new Error('push');
-        this.storeWaits((this.state.myWaits || []).map(w => w.code === code ? Object.assign({}, w, { push:true }) : w));
+        if (a){ this.state.acPush = sub.endpoint; try { localStorage.setItem('bs_ac_push', sub.endpoint); } catch(e){} }
+        else this.storeWaits((this.state.myWaits || []).map(w => w.code === code ? Object.assign({}, w, { push:true }) : w));
       }
     } catch(e){ error = 'Notification impossible sur cet appareil. Vous serez prévenu par email.'; }
     this._pushBusy = false;
-    this.set({ error: silent ? '' : error });
+    this.set(code ? { error: silent ? '' : error } : { acErr: silent ? '' : error });
   },
   async leaveWait(code){
     const r = await this.waitApi('leave', { code });
@@ -1890,15 +2058,14 @@ const App = {
     else if (on) body = `<div class="wait-box">
         <div class="wt">Vous êtes sur la liste</div>
         <p>${esc(label)}, ${esc(this.partLabel(on.part))}.${s.waitDone && s.waitDone.date === on.date ? ` Votre place : n°&nbsp;${+s.waitDone.position}.` : ''}<br>
-          Si un créneau se libère, vous recevez un email avec un lien pour le prendre. Il vous est réservé 10 à 15 minutes, puis il est proposé à la personne suivante.</p>
-        <p>${on.push ? 'Notification activée sur cet appareil.' : 'Gardez un œil sur vos emails, indésirables compris.'}</p>
+          Si une place se libère, tous les inscrits disponibles sont prévenus en même temps : le premier qui clique a la place.</p>
         ${err}
-        ${!on.push && this.canWaitPush() ? `<button class="btn-chrome" data-act="waitpush" data-code="${esc(on.code)}" style="margin-bottom:12px">Recevoir aussi une notification</button>` : ''}
+        ${this.pushHtml(on.code, on.push || (on.ac && s.acPush))}
         <button class="ghost" data-act="waitleave" data-code="${esc(on.code)}">Me retirer de la liste</button>
       </div>`;
     else if (!s.waitOpen) body = `<div class="wait-box">
         <div class="wt">Complet ce jour-là</div>
-        <p>Inscrivez-vous : si un créneau se libère, vous recevez un email pour le prendre.</p>
+        <p>Inscrivez-vous : si un créneau se libère, vous êtes prévenu tout de suite.</p>
         <button class="btn-chrome" data-act="waitopen">Me prévenir si une place se libère</button>
       </div>`;
     else body = `<div class="res-lab">// Quand êtes-vous disponible&nbsp;?</div>
@@ -1908,13 +2075,7 @@ const App = {
       ${prestaHtml}
       <div class="coord">
         <div class="res-lab">// Vos coordonnées</div>
-        <div class="inputs">
-          <input data-act="name" value="${esc(s.name)}" placeholder="NOM & PRÉNOM" autocomplete="name">
-          <input data-act="phone" value="${esc(s.phone)}" placeholder="TÉLÉPHONE" inputmode="tel" autocomplete="tel">
-          <input data-act="email" value="${esc(s.email)}" placeholder="ADRESSE EMAIL" inputmode="email" autocomplete="email">
-        </div>
-        ${err}
-        <button class="submit" data-act="waitjoin">${s.submitting ? 'Inscription…' : 'Rejoindre la liste d’attente'}</button>
+        ${this.coordsHtml('waitjoin', s.submitting ? 'Inscription…' : 'M’inscrire à la liste d’attente')}
       </div>`;
     return `
       <div class="res-lab">// Choisir une date</div>
@@ -1980,7 +2141,7 @@ const App = {
     }
     const txt = {
       none: [o.late ? 'Trop tard' : 'Pas de créneau', (o.late ? 'Ce créneau vient d’être repris.' : 'Aucun créneau ne vous est réservé en ce moment.') + ' Vous restez sur la liste d’attente : vous serez prévenu si une autre place se libère.'],
-      declined: ['C’est noté', 'Le créneau est proposé à la personne suivante. Vous restez sur la liste si une autre place se libère ce jour-là.'],
+      declined: ['C’est noté', 'Vous restez sur la liste si une autre place se libère ce jour-là.'],
       left: ['C’est noté', 'Vous n’êtes plus sur la liste d’attente.'],
       gone: ['Lien expiré', 'Cette inscription n’existe plus.'],
       error: ['Oups', 'Connexion impossible. Rouvrez le lien dans un instant.'],
@@ -2081,7 +2242,8 @@ const App = {
       <div class="myr-sec">// Mes rendez-vous passés</div>
       ${past.length
         ? past.map(b => row(b, true)).join('')
-        : `<div class="myr-empty">Aucun rendez-vous passé pour le moment.</div>`}`;
+        : `<div class="myr-empty">Aucun rendez-vous passé pour le moment.</div>`}
+      ${this.renderAccount()}`;
   },
   async cancelManaged(){
     const m = this.state.manage; if (!m || !m.key) return;
@@ -2163,9 +2325,10 @@ const App = {
   },
   // sous la réservation : simple accès au panneau (le détail vit dans « Mes rendez-vous »)
   renderMyBookings(){
-    if (!(this.state.myBookings || []).length && !this.myWaits().length) return '';
+    if (!(this.state.myBookings || []).length && !this.myWaits().length)
+      return CFG.PUSH_ENDPOINT ? `<button class="myb-open" data-act="openmyrdv">Mon compte</button>` : '';
     const n = this.myUpcoming().length;
-    return `<button class="myb-open" data-act="openmyrdv">Mes rendez-vous${
+    return `<button class="myb-open" data-act="openmyrdv">Mes rendez-vous / Mon compte${
       n ? `<span class="nav-badge" style="display:inline-flex">${n}</span>` : ''}</button>`;
   },
 
@@ -2946,13 +3109,7 @@ const App = {
       coordHtml = `<div class="coord">
         <div class="res-lab">// Vos coordonnées</div>
         <div class="coord-sum">${esc(summary)}</div>
-        <div class="inputs">
-          <input data-act="name" value="${esc(s.name)}" placeholder="NOM & PRÉNOM" autocomplete="name">
-          <input data-act="phone" value="${esc(s.phone)}" placeholder="TÉLÉPHONE" inputmode="tel" autocomplete="tel">
-          <input data-act="email" value="${esc(s.email)}" placeholder="ADRESSE EMAIL" inputmode="email" autocomplete="email">
-        </div>
-        ${s.error?`<div class="err">! ${esc(s.error)}</div>`:''}
-        <button class="submit" data-act="confirm">${s.submitting?'Confirmation…':'Confirmer la réservation'}</button>
+        ${this.coordsHtml('confirm', s.submitting ? 'Confirmation…' : 'Confirmer la réservation')}
       </div>`;
     } else if (s.error){
       coordHtml = `<div class="err" style="margin-top:4px">! ${esc(s.error)}</div>`;
@@ -3047,9 +3204,7 @@ const App = {
       }
 
       function holdRow(t, key, sl){
-        const w = waiters.find(x => x.who === sl.who);
-        const txt = sl.st === 'wait' ? 'Sera proposé à 8h' : sl.st === 'all' ? 'Proposé à tous les inscrits'
-          : 'Proposé' + (w ? ' à ' + w.name : '') + ' jusqu’à ' + App.clock(sl.until);
+        const txt = sl.st === 'wait' ? 'Sera proposé à 8h' : 'Proposé aux inscrits jusqu’à ' + App.clock(sl.until);
         return `<div class="aslot is-blocked">
             <span class="t">${frTime(t)}</span><span class="bar" style="background:var(--solid)"></span>
             <div class="info"><div class="sv">Liste d'attente</div><div class="nm">${esc(txt)}</div></div>
@@ -3246,9 +3401,13 @@ function onResClick(e){
   else if (act === 'confirm') App.confirm();
   else if (act === 'verifyOtp') App.verifyOtp();
   else if (act === 'resendOtp') App.resendOtp();
-  else if (act === 'otpCancel') App.set({ otpStep:false, otpCode:'', otpError:'', error:'', submitting:false });
+  else if (act === 'otpCancel') { App.set({ otpStep:false, otpCode:'', otpError:'', error:'', submitting:false }); if (!App.state.guest) App.acEdit(); }
   else if (act === 'reset')   App.reset();
   else if (act === 'ics')     App.addToCalendar();
+  else if (['acSendCode','acVerify','acSave','acEdit','acLogout','acDelete'].indexOf(act) >= 0) App[act]();
+  else if (act === 'acBack')  { try { localStorage.removeItem('bs_ac_wait'); } catch(e){} App.set({ acStep:'', acErr:'' }); }
+  else if (act === 'acGuest') App.set({ guest:true, acStep:'', acErr:'' });
+  else if (act === 'acUse')   App.set({ guest:false, error:'' });
   else if (act === 'waitopen')    App.set({ waitOpen:true, error:'' });
   else if (act === 'waitpart')    App.set({ waitPart:t.dataset.part });
   else if (act === 'waitjoin')    App.confirmWait();
@@ -3324,6 +3483,8 @@ function onResInput(e){
   const act = t.dataset.act;
   // mise à jour sans re-render pour ne pas perdre le focus
   if (act === 'name')          App.state.name = t.value;
+  else if (act === 'acCode')   App.state.acCode = t.value.replace(/\D/g, '').slice(0, 6);
+  else if (['acEmail','acFirst','acLast','acPhone'].indexOf(act) >= 0) App.state[act] = t.value;
   else if (act === 'phone')    App.state.phone = t.value;
   else if (act === 'email')    App.state.email = t.value;
   else if (act === 'barberPw') App.state.barberPw = t.value;
@@ -3350,6 +3511,8 @@ function onResKeydown(e){
   if (t && e.key === 'Enter') App.barberSubmit();
   const o = e.target.closest('[data-act="otpCode"]');
   if (o && e.key === 'Enter') App.verifyOtp();
+  const a = e.key === 'Enter' && e.target.closest('[data-act^="ac"]');
+  if (a) App[{ acEmail:'acSendCode', acCode:'acVerify' }[a.dataset.act] || 'acSave']();
 }
 function onResChange(e){
   const pf = e.target.closest('[data-act="photofile"]');
@@ -3361,6 +3524,7 @@ function onResChange(e){
   else if (act === 'periodTo')   App.set({ periodTo: t.value });
   // certains navigateurs ne déclenchent que "change" lors du remplissage automatique
   else if (act === 'name')     App.state.name = t.value;
+  else if (['acEmail','acFirst','acLast','acPhone'].indexOf(act) >= 0) App.state[act] = t.value;
   else if (act === 'phone')    App.state.phone = t.value;
   else if (act === 'email')    App.state.email = t.value;
   else if (act === 'bkCustom') App.set({ bkCustom: t.value, bkSlot: null, barberError:'' });
@@ -3403,6 +3567,7 @@ try { if (localStorage.getItem(LS_BARBER)) App.state.barberAuthed = true; } catc
 try { if (localStorage.getItem('bs_push') === '1') App.state.pushOn = true; } catch(e){}          // notifs déjà activées
 try { App.state.myBookings = JSON.parse(localStorage.getItem('bs_my_bookings') || '[]'); } catch(e){}  // RDV du client (cet appareil)
 try { App.state.myWaits = JSON.parse(localStorage.getItem('bs_waits') || '[]'); } catch(e){}       // listes d'attente (cet appareil)
+App.acInit();
 App.refreshNav();
 App.refresh();
 if (App.state.barberAuthed) App.loadContacts();   // recharge les tél si barber déjà connecté
