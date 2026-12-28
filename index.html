@@ -1772,8 +1772,8 @@ const App = {
   },
 
   /* ---------------- liste d'attente ----------------
-     Un jour complet reste cliquable : le client s'inscrit, et le Worker lui envoie un SMS
-     quand un créneau se libère (lien ?w=code, valable quelques minutes puis au suivant). */
+     Un jour complet reste cliquable : le client s'inscrit, et le Worker le prévient par email
+     (et par notification s'il l'a activée) quand un créneau se libère (lien ?w=code, valable quelques minutes puis au suivant). */
   async waitApi(path, body){
     try {
       const r = await fetch(this.cmsUrl('/wait/' + path), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -1836,6 +1836,29 @@ const App = {
     this.storeWaits(this.myWaits().filter(w => w.date !== date).concat([{ date, code:r.code, part:s.waitPart, service:svc.name }]));
     this.set({ submitting:false, waitOpen:false, waitDone:{ date, position:r.position } });
     this.scrollToRes();
+    // notifications déjà autorisées sur cet appareil : on les active aussi pour ce jour
+    if (this.canWaitPush() && Notification.permission === 'granted') this.enableWaitPush(r.code, true);
+  },
+  /* Notification en plus de l'email. Sur iPhone, Apple ne le permet que si le site est ajouté à l'écran
+     d'accueil : ailleurs le bouton n'apparaît pas et l'email suffit. */
+  canWaitPush(){ return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && Notification.permission !== 'denied'; },
+  async enableWaitPush(code, silent){
+    if (this._pushBusy) return;
+    this._pushBusy = true;
+    let error = '';
+    try {
+      if (await Notification.requestPermission() !== 'granted') error = 'Notifications refusées. Vous serez prévenu par email.';
+      else {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription()
+          || await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: urlB64ToU8(CFG.VAPID_PUBLIC_KEY) });
+        const r = await this.waitApi('push', { code, sub });
+        if (!r.ok) throw new Error('push');
+        this.storeWaits((this.state.myWaits || []).map(w => w.code === code ? Object.assign({}, w, { push:true }) : w));
+      }
+    } catch(e){ error = 'Notification impossible sur cet appareil. Vous serez prévenu par email.'; }
+    this._pushBusy = false;
+    this.set({ error: silent ? '' : error });
   },
   async leaveWait(code){
     const r = await this.waitApi('leave', { code });
@@ -1867,13 +1890,15 @@ const App = {
     else if (on) body = `<div class="wait-box">
         <div class="wt">Vous êtes sur la liste</div>
         <p>${esc(label)}, ${esc(this.partLabel(on.part))}.${s.waitDone && s.waitDone.date === on.date ? ` Votre place : n°&nbsp;${+s.waitDone.position}.` : ''}<br>
-          Si un créneau se libère, vous recevez un SMS avec un lien pour le prendre. Il vous est réservé quelques minutes, puis il est proposé à la personne suivante.</p>
+          Si un créneau se libère, vous recevez un email avec un lien pour le prendre. Il vous est réservé 10 à 15 minutes, puis il est proposé à la personne suivante.</p>
+        <p>${on.push ? 'Notification activée sur cet appareil.' : 'Gardez un œil sur vos emails, indésirables compris.'}</p>
         ${err}
+        ${!on.push && this.canWaitPush() ? `<button class="btn-chrome" data-act="waitpush" data-code="${esc(on.code)}" style="margin-bottom:12px">Recevoir aussi une notification</button>` : ''}
         <button class="ghost" data-act="waitleave" data-code="${esc(on.code)}">Me retirer de la liste</button>
       </div>`;
     else if (!s.waitOpen) body = `<div class="wait-box">
         <div class="wt">Complet ce jour-là</div>
-        <p>Laissez votre numéro : si un créneau se libère, vous recevez un SMS pour le prendre.</p>
+        <p>Inscrivez-vous : si un créneau se libère, vous recevez un email pour le prendre.</p>
         <button class="btn-chrome" data-act="waitopen">Me prévenir si une place se libère</button>
       </div>`;
     else body = `<div class="res-lab">// Quand êtes-vous disponible&nbsp;?</div>
@@ -1907,7 +1932,7 @@ const App = {
       <div class="myr-acts"><button class="myr-cancel" data-act="waitleave" data-code="${esc(w.code)}">Me retirer</button></div>
     </div>`).join('');
   },
-  /* ---- arrivée depuis le SMS « un créneau s'est libéré » (?w=code) ---- */
+  /* ---- arrivée depuis l'email ou la notification « un créneau s'est libéré » (?w=code) ---- */
   dropOfferUrl(){ try { history.replaceState(null, '', location.href.split('#')[0].split('?')[0]); } catch(e){} },
   async openOffer(code){
     this.set({ offer:{ code, status:'loading' } });
@@ -1954,11 +1979,11 @@ const App = {
       </div>`;
     }
     const txt = {
-      none: [o.late ? 'Trop tard' : 'Pas de créneau', (o.late ? 'Ce créneau vient d’être repris.' : 'Aucun créneau ne vous est réservé en ce moment.') + ' Vous restez sur la liste d’attente : un SMS partira si une autre place se libère.'],
+      none: [o.late ? 'Trop tard' : 'Pas de créneau', (o.late ? 'Ce créneau vient d’être repris.' : 'Aucun créneau ne vous est réservé en ce moment.') + ' Vous restez sur la liste d’attente : vous serez prévenu si une autre place se libère.'],
       declined: ['C’est noté', 'Le créneau est proposé à la personne suivante. Vous restez sur la liste si une autre place se libère ce jour-là.'],
       left: ['C’est noté', 'Vous n’êtes plus sur la liste d’attente.'],
       gone: ['Lien expiré', 'Cette inscription n’existe plus.'],
-      error: ['Oups', 'Connexion impossible. Rouvrez le lien de votre SMS dans un instant.'],
+      error: ['Oups', 'Connexion impossible. Rouvrez le lien dans un instant.'],
     }[o.status];
     return `<div class="confirmed">
       <div class="big">${txt[0]}</div>
@@ -3227,6 +3252,7 @@ function onResClick(e){
   else if (act === 'waitopen')    App.set({ waitOpen:true, error:'' });
   else if (act === 'waitpart')    App.set({ waitPart:t.dataset.part });
   else if (act === 'waitjoin')    App.confirmWait();
+  else if (act === 'waitpush')    App.enableWaitPush(t.dataset.code);
   else if (act === 'waitleave')   App.leaveWait(t.dataset.code);
   else if (act === 'offeraccept') App.acceptOffer();
   else if (act === 'offerdecline') App.declineOffer();
@@ -3388,7 +3414,7 @@ try {
   const short = qs.get('r');                       // lien court reçu par SMS
   if (rdv) App.openManage(rdv, qs.get('t') || '', qs.get('e') || '', qs.get('p') || '');
   else if (short) App.openShortLink(short);
-  else if (qs.get('w')) App.openOffer(qs.get('w'));   // SMS « un créneau s'est libéré »
+  else if (qs.get('w')) App.openOffer(qs.get('w'));   // « un créneau s'est libéré »
 } catch(e){}
 
 /* lien "Planning" du menu */
@@ -3442,6 +3468,7 @@ if (location.hash === '#planning') App.openPlanning();
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
     if (e.data && e.data.action === 'open-planning') App.openPlanning();
+    if (e.data && e.data.action === 'open-offer' && e.data.code) App.openOffer(e.data.code);
   });
 }
 setInterval(() => App.refresh(), 20000);

@@ -140,7 +140,7 @@ export default {
         const tel = normalizeFrPhone(b.phone), day = String(b.key).slice(0, 10);
         if (tel) {
           const id = await waitId(env, day, tel);
-          if (await waitGet(env, day, id)) await env.SUBS.delete('wl:' + day + ':' + id);
+          if (await waitGet(env, day, id)) await waitRemove(env, day, id);
         }
         return reply({ ok: true }, 200, cors);
       }
@@ -681,16 +681,18 @@ function emailSubject(b) {
   if (b.old_date && b.old_slot) return 'Votre rendez-vous a été modifié — Blade Society';
   return 'Votre rendez-vous chez Blade Society';
 }
-async function sendBrevoEmail(b, env) {
+const sendBrevoEmail = (b, env) => postBrevoEmail({
+  email: b.to_email, name: b.to_name, subject: emailSubject(b), html: clientEmailHtml(b), text: clientEmailText(b) }, env);
+async function postBrevoEmail(m, env) {
   return fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json', 'accept': 'application/json' },
     body: JSON.stringify({
       sender: { name: env.SENDER_NAME || 'Blade Society', email: env.SENDER_EMAIL },
-      to: [{ email: b.to_email, name: b.to_name || '' }],
-      subject: emailSubject(b),
-      htmlContent: clientEmailHtml(b),
-      textContent: clientEmailText(b),
+      to: [{ email: m.email, name: m.name || '' }],
+      subject: m.subject,
+      htmlContent: m.html,
+      textContent: m.text,
       replyTo: { email: env.SENDER_EMAIL, name: env.SENDER_NAME || 'Blade Society' },
     }),
   });
@@ -822,19 +824,20 @@ async function isBarber(auth, env) {
      personnes agissent au même instant, une seule gagne.
    - Le Cron (toutes les minutes) passe au suivant quand le délai est écoulé.
    ===================================================================== */
-const WAIT_MAX_SMS     = 4;                 // SMS max par personne et par journée d'attente
+const WAIT_MAX_MSG     = 4;                 // propositions max par personne et par journée d'attente
 const WAIT_MAX_PER_DAY = 40;                // inscrits max par jour
 const WAIT_JOIN_PER_IP = 10;                // inscriptions max par appareil / heure
-const WAIT_FREE_PER_IP = 10;                // libérations déclenchant des SMS, par appareil / heure
+const WAIT_FREE_PER_IP = 10;                // libérations déclenchant des envois, par appareil / heure
 const WAIT_BLAST_MAX   = 10;                // personnes prévenues d'un coup quand c'est urgent
-const WAIT_BLAST_MIN   = 60;                // à moins d'1 h du créneau : tout le monde en même temps
+const WAIT_PUSH_PER_IP = 10;                // activations de notifications max par appareil / heure
+const WAIT_BLAST_MIN   = 90;                // à moins d'1 h 30 du créneau : tout le monde en même temps
 const WAIT_MIN_LEAD    = 15;                // à moins de 15 min : trop tard pour proposer
-const WAIT_DAY_START   = 8 * 60;            // pas de SMS avant 8h…
+const WAIT_DAY_START   = 8 * 60;            // pas d'envoi avant 8h…
 const WAIT_DAY_END     = 22 * 60;           // … ni après 22h
 const WAIT_GRACE_MS    = 30e3;              // tolérance avant de passer au suivant
 
 const isWaitHour = (now) => now.minutes >= WAIT_DAY_START && now.minutes < WAIT_DAY_END;
-const offerMinutes = (mins) => mins > 180 ? 15 : mins > 90 ? 10 : 5;
+const offerMinutes = (mins) => mins > 180 ? 15 : 10;
 const partOk = (part, time) => part === 'am' ? parseInt(time, 10) < 14 : part === 'pm' ? parseInt(time, 10) >= 14 : true;
 const cutKey = (key) => { const u = key.indexOf('_'); return { date: key.slice(0, u), time: key.slice(u + 1) }; };
 const SLOT_KEY = /^\d{4}-\d{2}-\d{2}_\d{2}:\d{2}$/;
@@ -850,9 +853,13 @@ async function waitGet(env, date, id) {
   const r = await env.SUBS.getWithMetadata('wl:' + date + ':' + id);
   return r && r.metadata ? { ...r.metadata, date, id, who: await waitWho(env, id) } : null;
 }
+const waitTtl = (date) => Math.max(0, dayGap(parisNow().date, date)) * 86400 + 30 * 3600;
 async function waitPut(env, date, id, meta) {
-  const ttl = Math.max(0, dayGap(parisNow().date, date)) * 86400 + 30 * 3600;
-  await env.SUBS.put('wl:' + date + ':' + id, '1', { metadata: meta, expirationTtl: ttl });
+  await env.SUBS.put('wl:' + date + ':' + id, '1', { metadata: meta, expirationTtl: waitTtl(date) });
+}
+async function waitRemove(env, date, id) {   // l'inscription et son éventuel abonnement aux notifications
+  await env.SUBS.delete('wl:' + date + ':' + id);
+  await env.SUBS.delete('wp:' + date + ':' + id);
 }
 async function waitList(env, date) {         // date vide = toutes les journées
   const r = await env.SUBS.list({ prefix: 'wl:' + (date ? date + ':' : '') });
@@ -907,9 +914,9 @@ async function offerNext(env, key, etag, tried, st) {
   for (let guard = 0; guard < 5; guard++) {
     const now = parisNow(), mins = minutesUntil(key, now);
     const free = async () => { await slotDelete(env, key, etag); return { ok: true, held: false }; };
-    if (mins < WAIT_MIN_LEAD || !env.SMS_SENDER || !env.BREVO_API_KEY) return free();
+    if (mins < WAIT_MIN_LEAD || !env.SENDER_EMAIL || !env.BREVO_API_KEY) return free();
     const cands = (await waitList(env, date))
-      .filter(e => partOk(e.part, time) && tried.indexOf(e.who) < 0 && (e.sms || 0) < WAIT_MAX_SMS);
+      .filter(e => partOk(e.part, time) && tried.indexOf(e.who) < 0 && (e.sms || 0) < WAIT_MAX_MSG);
     if (!cands.length) return free();
 
     if (!isWaitHour(now)) {                                     // la nuit : on garde, on proposera à 8h
@@ -941,29 +948,73 @@ async function offerNext(env, key, etag, tried, st) {
       if (cur) {
         const { date: _d, id: _i, who: _w, ...meta } = cur;
         await waitPut(env, date, e.id, { ...meta, sms: (cur.sms || 0) + 1 });
-        const r = await sendBrevoSms(e.tel, waitSms(date, time, now.date, urgent ? 0 : until, waitCode(date, e.id), env), env);
-        if (r.ok) { sent++; continue; }
-        await noteSmsError(r, "liste d'attente", env);
+        if (await waitNotify(env, e, date, time, now.date, urgent ? 0 : until)) { sent++; continue; }
       }
       tried.push(e.who);
     }
     if (sent) return { ok: true, held: true, notified: sent };
-    ({ etag } = await slotGet(env, key));                       // aucun SMS parti : personne suivante
+    ({ etag } = await slotGet(env, key));                       // aucun message parti : personne suivante
   }
   await slotDelete(env, key, etag);
   return { ok: true, held: false };
 }
 
-/* Texte du SMS. Mêmes contraintes que le rappel : ni emoji ni « ô/ê/â/À », 160 caractères max. */
-function waitSms(date, time, todayIso, until, code, env) {
-  const d = date.split('-');
-  const site = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '').replace(/^https?:\/\//, '');
-  const jour = date === todayIso ? "aujourd'hui" : 'le ' + d[2] + '/' + d[1];
+/* Prévient une personne : email (toujours) + notification si elle l'a activée. Aucun SMS.
+   Il suffit que l'un des deux parte. `until` = 0 : tout le monde est prévenu en même temps. */
+async function waitNotify(env, e, date, time, todayIso, until) {
+  const url = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '') + '/?w=' + waitCode(date, e.id);
+  const quand = (date === todayIso ? "aujourd'hui" : prettyDateFR(date)) + ' à ' + frTimeFR(time);
   const p = until ? parisNow(new Date(until)).minutes : 0;
-  const fin = String(Math.floor(p / 60)).padStart(2, '0') + 'h' + String(p % 60).padStart(2, '0');
-  return "Blade Society\nUn créneau s'est libéré " + jour + ' à ' + frTimeFR(time) + '.\n'
-    + (until ? "Il est à vous jusqu'à " + fin + ' : ' : 'Premier arrivé, premier servi : ')
-    + site + '/?w=' + code;
+  const regle = until
+    ? "Il est à vous jusqu'à " + String(Math.floor(p / 60)).padStart(2, '0') + 'h' + String(p % 60).padStart(2, '0') + '.'
+    : 'Premier arrivé, premier servi.';
+  const mail = async () => {
+    try {
+      const r = await postBrevoEmail({ email: e.email, name: e.name, subject: 'Un créneau se libère ' + quand + ' — Blade Society',
+        html: waitEmailHtml(e, quand, regle, url),
+        text: ['BLADE SOCIETY', '', 'Bonjour ' + e.name + ',', "Un créneau s'est libéré " + quand + '.', regle, '',
+          'Prendre ce créneau : ' + url, '', 'Pas disponible ? Ouvrez le lien et choisissez « Non merci ».'].join('\n') }, env);
+      if (!r.ok) await noteSmsError({ status: r.status, detail: (await r.text().catch(() => '')).slice(0, 300) }, "email liste d'attente", env);
+      return r.ok;
+    } catch (err) { return false; }
+  };
+  const push = async () => {
+    try {
+      const k = 'wp:' + date + ':' + e.id, raw = await env.SUBS.get(k);
+      if (!raw) return false;
+      const ttl = until ? Math.max(60, Math.round((until - Date.now()) / 1000)) : 900;
+      const r = await sendPush(JSON.parse(raw), JSON.stringify({ title: "Un créneau s'est libéré", body: quand + '\n' + regle, url: '/?w=' + waitCode(date, e.id) }), env, ttl);
+      if (r.status === 404 || r.status === 410) await env.SUBS.delete(k);          // abonnement expiré
+      return r.ok;
+    } catch (err) { return false; }
+  };
+  const sent = await Promise.all([mail(), push()]);
+  return sent[0] || sent[1];
+}
+function waitEmailHtml(e, quand, regle, url) {
+  return `<!DOCTYPE html><html><body style="margin:0;padding:0;background:#0a0a0a;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#0a0a0a;padding:28px 0">
+    <tr><td align="center">
+      <table width="100%" cellpadding="0" cellspacing="0" style="max-width:460px;background:#ffffff;border-radius:12px;overflow:hidden;font-family:Arial,Helvetica,sans-serif">
+        <tr><td style="background:#0a0a0a;padding:26px 30px;text-align:center">
+          <div style="color:#cfc7b3;font-size:22px;letter-spacing:.18em;font-weight:700">BLADE SOCIETY</div>
+          <div style="color:#7c776c;font-size:11px;letter-spacing:.22em;margin-top:5px">COIFFEUR · BARBIER</div>
+        </td></tr>
+        <tr><td style="padding:30px 30px 0">
+          <p style="color:#1a1a1a;font-size:16px;margin:0 0 10px">Bonjour ${esc(e.name)},</p>
+          <p style="color:#555;font-size:15px;line-height:1.5;margin:0 0 14px">Un créneau s'est libéré&nbsp;:</p>
+          <p style="color:#1a1a1a;font-size:22px;line-height:1.3;font-weight:700;margin:0 0 6px">${esc(quand)}</p>
+          <p style="color:#555;font-size:14px;margin:0 0 16px">${esc(e.service || '')}${e.price ? ' · ' + esc(e.price) : ''}</p>
+          <p style="color:#1a1a1a;font-size:15px;font-weight:700;margin:0">${esc(regle)}</p>
+        </td></tr>
+        <tr><td style="padding:22px 30px 26px" align="center">
+          <a href="${esc(url)}" style="display:inline-block;background:#0a0a0a;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;padding:15px 28px;border-radius:8px">Voir et prendre ce créneau</a>
+          <p style="color:#777;font-size:13px;line-height:1.5;margin:14px 0 0">Pas disponible&nbsp;? Ouvrez le lien et choisissez «&nbsp;Non merci&nbsp;»&nbsp;: la place part tout de suite à la personne suivante.</p>
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+  </body></html>`;
 }
 
 /* Passage du Cron : fait avancer les créneaux mis de côté. */
@@ -1002,6 +1053,15 @@ async function waitOfferFor(env, e) {
 async function waitDecline(env, e, key) {
   const { slot, etag } = await slotGet(env, key);
   if (slot && slot.st === 'offer' && slot.who === e.who && await isHold(env, key, slot)) await waitAdvance(env, key, slot, etag);
+}
+
+// uniquement les vrais services de notification (Google, Apple, Mozilla, Microsoft)
+function isPushEndpoint(u) {
+  try {
+    const x = new URL(String(u));
+    return x.protocol === 'https:' && String(u).length < 1000
+      && /(^fcm\.googleapis\.com|\.push\.apple\.com|\.push\.services\.mozilla\.com|\.notify\.windows\.com)$/.test(x.hostname);
+  } catch (e) { return false; }
 }
 
 async function waitRoutes(path, req, env, ctx, cors) {
@@ -1060,9 +1120,19 @@ async function waitRoutes(path, req, env, ctx, cors) {
     return reply(await offerNext(env, key, etag, [], ''), 200, cors);
   }
 
-  /* --- actions d'un inscrit, identifié par le code de son SMS --- */
+  /* --- actions d'un inscrit, identifié par le code de son lien --- */
   const c = parseWaitCode(b.code);
   if (!c) return reply({ error: 'bad_code' }, 400, cors);
+  /* notifications sur l'appareil de l'inscrit {code, sub}. L'inscription n'est pas relue : elle vient
+     d'être écrite et le KV peut encore répondre « absente ». Un code inconnu ne sert à rien. */
+  if (path === '/wait/push') {
+    const s = b.sub || {}, k = s.keys || {};
+    if (!isPushEndpoint(s.endpoint) || !/^[\w-]{80,100}=*$/.test(k.p256dh || '') || !/^[\w-]{20,30}=*$/.test(k.auth || '')
+      || dayGap(parisNow().date, c.date) < 0 || dayGap(parisNow().date, c.date) > 400) return reply({ error: 'bad_request' }, 400, cors);
+    if (await over('wq:', WAIT_PUSH_PER_IP)) return reply({ error: 'too_many' }, 429, cors);
+    await env.SUBS.put('wp:' + c.date + ':' + c.id, JSON.stringify({ endpoint: s.endpoint, keys: { p256dh: k.p256dh, auth: k.auth } }), { expirationTtl: waitTtl(c.date) });
+    return reply({ ok: true }, 200, cors);
+  }
   const e = await waitGet(env, c.date, c.id);
   if (!e) return reply({ error: 'gone' }, 404, cors);
 
@@ -1077,7 +1147,7 @@ async function waitRoutes(path, req, env, ctx, cors) {
   }
   if (path === '/wait/leave') {
     const o = await waitOfferFor(env, e);
-    await env.SUBS.delete('wl:' + e.date + ':' + e.id);
+    await waitRemove(env, e.date, e.id);
     if (o) await waitDecline(env, e, o.key);
     return reply({ ok: true }, 200, cors);
   }
@@ -1097,7 +1167,7 @@ async function waitRoutes(path, req, env, ctx, cors) {
     const after = async () => {
       const safe = async (f) => { try { await f(); } catch (err) {} };
       await safe(() => saveContactKV(env, key, { phone, name: e.name, email: e.email }));
-      await safe(() => env.SUBS.delete('wl:' + e.date + ':' + e.id));
+      await safe(() => waitRemove(env, e.date, e.id));
       await safe(() => logHistoryKV(env, { type: 'created', source: 'waitlist', key, name: e.name, service: e.service, price: e.price }));
       const site = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '') + '/';
       const q = encodeURIComponent;
@@ -1229,7 +1299,7 @@ async function vapidJWT(aud, env) {
 }
 
 /* ---------- chiffrement aes128gcm (RFC 8291) + envoi ---------- */
-async function sendPush(sub, payloadStr, env) {
+async function sendPush(sub, payloadStr, env, ttl) {
   const ua_public = b64uDec(sub.keys.p256dh); // 65
   const auth = b64uDec(sub.keys.auth);        // 16
   const payload = new TextEncoder().encode(payloadStr);
@@ -1264,7 +1334,7 @@ async function sendPush(sub, payloadStr, env) {
   return fetch(sub.endpoint, {
     method: 'POST',
     headers: {
-      'TTL': '2419200',
+      'TTL': String(ttl || 2419200),
       'Urgency': 'high',                       // livraison prioritaire (réduit le délai iOS)
       'Content-Encoding': 'aes128gcm',
       'Content-Type': 'application/octet-stream',

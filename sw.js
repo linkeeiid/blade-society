@@ -25,11 +25,12 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const url = (e.notification.data && e.notification.data.url) || '/#planning';
+  const offer = (/[?&]w=([a-z0-9]+)/.exec(url) || [])[1];   // liste d'attente : un créneau est proposé au client
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const c of all) {                      // app déjà ouverte -> on la focus + ouvre le planning
+    for (const c of all) {                      // app déjà ouverte -> on la focus + ouvre le bon écran
       await c.focus();
-      c.postMessage({ action: 'open-planning' });
+      c.postMessage(offer ? { action: 'open-offer', code: offer } : { action: 'open-planning' });
       return;
     }
     if (self.clients.openWindow) await self.clients.openWindow(url);   // sinon -> nouvelle fenêtre
