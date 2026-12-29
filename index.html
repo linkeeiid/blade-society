@@ -174,6 +174,17 @@
     .nav-badge{margin-left:5px}
   }
 
+  /* Giovany connecté, sur téléphone : ses onglets passent sur une 2e ligne, tous visibles */
+  @media(max-width:1000px){
+    nav.barber{flex-wrap:wrap}
+    nav.barber .brand{padding-top:4px;padding-bottom:4px}
+    nav.barber .navlinks{width:100%;border-top:var(--bw) solid var(--line)}
+    nav.barber .navlinks a{flex:1 1 auto;justify-content:center;min-height:44px;padding:0 6px;font-size:10.5px;letter-spacing:0.02em}
+    nav.barber .navlinks a:first-of-type,nav.barber .navlinks a.cta{border-left:none}
+    nav.barber .navlinks a.cta,nav.barber .navlinks a.hide-sm{display:none}
+    nav.barber ~ header .hero-meta{margin-top:112px}
+  }
+
   /* ---- Historique (barber) ---- */
   .hist-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
   .hist-tab{background:none;border:var(--bw) solid var(--line);border-radius:var(--radius);color:var(--mut);
@@ -416,6 +427,41 @@
   .ac-id b{color:var(--ink);font-size:15px}
   .ios-help{text-align:left;font-family:'Space Mono',monospace;font-size:12.5px;line-height:1.7;color:var(--mut);margin-bottom:18px}
   .ios-help b{color:var(--ink)} .ios-help ol{margin:8px 0;padding-left:22px}
+  .ac-tabs{display:grid;grid-template-columns:1fr 1fr;border:var(--bw) solid var(--line);margin-bottom:16px}
+  .ac-tabs button{background:none;border:none;color:var(--mut);min-height:48px;padding:12px 6px;font-family:'Space Mono',monospace;font-size:12px;cursor:pointer}
+  .ac-tabs button.on{background:var(--ink);color:#0d0d0d;font-weight:700}
+  .ac-guest{display:block;width:100%;margin-top:14px;padding:16px 12px;font-size:13px;letter-spacing:0.06em}
+  .ac-pw{position:relative;display:grid}
+  .ac-pw input{padding-right:70px!important;min-width:0}
+  .ac-pw button{position:absolute;right:1px;top:0;bottom:1px;width:64px;background:none;border:none;color:var(--mut);font-family:'Space Mono',monospace;font-size:12px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+  /* notice « ajouter à l'écran d'accueil » */
+  .inst{margin-top:26px;padding-top:20px;border-top:var(--bw) solid var(--line);text-align:left}
+  .inst .it{font-family:var(--display);font-size:21px;line-height:1.15;text-transform:uppercase;margin-bottom:8px}
+  .inst p,.ac-box .inst p{font-family:'Space Mono',monospace;font-size:12.5px;line-height:1.7;color:var(--mut);margin:0 0 14px}
+  .inst-row{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:12px;list-style:none;margin:0 0 6px}
+  .inst-row li{flex:0 0 min(228px,74%);scroll-snap-align:start}
+  .inst-row img{display:block;width:100%;height:auto;border:var(--bw) solid var(--line);margin-bottom:10px}
+  .inst-row span{display:block;font-family:'Space Mono',monospace;font-size:12.5px;line-height:1.55;color:var(--mut)}
+  .inst-row b,.inst p b{color:var(--ink)}
+  @media(min-width:900px){#reserver .inst-row li{flex-basis:calc((100% - 28px)/3)}}
+  /* fichier clients (barber) */
+  .cl-q{width:100%;background:var(--panel2);border:var(--bw) solid var(--line);color:var(--ink);padding:16px;font-family:'Space Mono',monospace;font-size:16px;outline:none;margin-bottom:12px}
+  .cl-q:focus{border-color:var(--ink)}
+  .cl-row{display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;width:100%;text-align:left;background:none;border:none;border-top:var(--bw) solid var(--line);color:var(--ink);padding:15px 2px;cursor:pointer;font-family:'Space Mono',monospace}
+  .cl-row:hover{background:rgba(236,234,227,0.04)}
+  .cl-n{font-size:14px;font-weight:700;overflow-wrap:anywhere}
+  .cl-s{font-size:12px;color:var(--mut);line-height:1.6;overflow-wrap:anywhere}
+  .cl-c{grid-row:1/3;grid-column:2;text-align:right;font-size:12px;color:var(--mut);white-space:nowrap}
+  .cl-tag{display:inline-block;border:var(--bw) solid var(--line);padding:1px 7px;margin-left:8px;font-size:10.5px;font-weight:400;color:var(--mut)}
+  .cl-d{font-family:'Space Mono',monospace;font-size:13px;line-height:1.7;color:var(--mut)}
+  .cl-d h3{font-family:var(--display);font-weight:400;font-size:clamp(26px,6vw,38px);line-height:1.1;text-transform:uppercase;color:var(--ink);margin:18px 0 12px;overflow-wrap:anywhere}
+  .cl-d a{color:var(--ink);display:inline-block;padding:5px 0;overflow-wrap:anywhere}
+  .cl-ren{border:var(--bw) solid var(--line);padding:16px;margin:20px 0}
+  .cl-ren .submit{padding:14px}
+  .cl-nums{display:grid;grid-template-columns:repeat(3,1fr);border:var(--bw) solid var(--line);margin:18px 0}
+  .cl-nums div{padding:12px 6px;text-align:center;font-size:11.5px;line-height:1.5}
+  .cl-nums div+div{border-left:var(--bw) solid var(--line)}
+  .cl-nums b{display:block;font-family:var(--display);font-weight:400;font-size:24px;line-height:1.3;color:var(--ink)}
   .cfm-acts.col{flex-direction:column}
   .waiters{margin:22px 0 6px}
   .waiters .aslot{grid-template-columns:26px 1fr auto}
@@ -681,6 +727,7 @@
     <a class="hide-sm" href="#galerie">Galerie</a>
     <a id="navMyRdv" href="#" style="display:none" aria-label="Mes rendez-vous"><span class="nav-ico" aria-hidden="true">🗓</span><span class="nav-lbl">Mes RDV</span><span class="nav-badge" id="myRdvBadge">0</span></a>
     <a id="navPlanning" class="navbarber" href="#reserver" style="display:none">Planning</a>
+    <a id="navClients" class="navbarber" href="#" style="display:none">Clients</a>
     <a id="navHistorique" class="navbarber" href="#" style="display:none">Historique</a>
     <a id="navModifs" class="navbarber" href="#" style="display:none">Modifications</a>
     <a class="cta" href="#reserver">Réserver →</a>
@@ -869,6 +916,14 @@
   <div class="modifs-body" id="historiqueContent"></div>
 </div>
 
+<div id="clients" class="modifs">
+  <div class="modifs-bar">
+    <span class="modifs-title">Clients</span>
+    <button class="modifs-close" data-act="closeclients" aria-label="Fermer">✕</button>
+  </div>
+  <div class="modifs-body" id="clientsContent"></div>
+</div>
+
 <!-- ============================ MES RENDEZ-VOUS (client) ============================ -->
 <div id="myrdvBack" class="drawer-back"></div>
 <aside id="myrdv" class="drawer" aria-label="Mes rendez-vous">
@@ -948,9 +1003,15 @@ const DEFAULT_SCHEDULE = {
 const timeToMin = (t) => { const p = String(t).split(':'); return (+p[0]) * 60 + (+p[1] || 0); };
 const minToTime = (m) => pad(Math.floor(m/60)) + ':' + pad(m % 60);
 function getSchedule(){ return (siteContent && siteContent.schedule) ? siteContent.schedule : DEFAULT_SCHEDULE; }
-// liste des créneaux (HH:MM) générés pour une date, selon les horaires du jour
+// créneaux ajoutés par Giovany pour un jour précis, en plus de ses horaires : {"aaaa-mm-jj":["19:30"]}
+let extraSlots = {};
+const isExtra = (iso, t) => (extraSlots[iso] || []).indexOf(t) >= 0 && regularSlots(iso).indexOf(t) < 0;
+// liste des créneaux (HH:MM) d'une date : horaires du jour + créneaux ajoutés
 function slotsForDate(iso){
   if (!iso) return [];
+  return Array.from(new Set(regularSlots(iso).concat(extraSlots[iso] || []))).sort();
+}
+function regularSlots(iso){
   const cfg = getSchedule()[new Date(iso + 'T00:00:00').getDay()];
   if (!cfg || !cfg.open || !Array.isArray(cfg.ranges)) return [];
   const out = [];
@@ -1182,11 +1243,16 @@ function applyContent(c){
     try { App.render(); } catch(e){}
   }
 }
-async function loadContent(){
+let contentAt = 0;
+async function loadContent(again){          // again : page restée ouverte, on ne reprend que les horaires et créneaux
   if (!CFG.PUSH_ENDPOINT) return;
+  contentAt = Date.now();
   try {
     const r = await fetch(CFG.PUSH_ENDPOINT.replace(/\/$/,'') + '/content');
     const d = await r.json();
+    if (d && d.extra && typeof d.extra === 'object') extraSlots = d.extra;
+    if (again){ if (d && d.content && d.content.schedule) siteContent.schedule = d.content.schedule; App.render(true); return; }
+    try { App.render(true); } catch(e){}
     if (d && d.content && typeof d.content === 'object' && Object.keys(d.content).length){
       siteContent = Object.assign({}, siteContent, d.content);
       applyContent(siteContent);
@@ -1354,13 +1420,18 @@ const App = {
     historiqueOpen:false, history:null, historyLoading:false, historyFilter:'all',
     contacts:null, contactsAsk:false,
     waitOpen:false, waitPart:'all', waitDone:null, otpFor:'book',
-    account:null, guest:false, acStep:'', acEmail:'', acCode:'', acFirst:'', acLast:'', acPhone:'', acToken:'', acChallenge:'', acErr:'', acBusy:false, acPush:'', acDel:false,
+    account:null, guest:false, acMode:'new', acStep:'', acWhy:'new', acEmail:'', acPass:'', acSee:false, acKey:'', acMayset:'', acCode:'', acFirst:'', acLast:'', acPhone:'', acToken:'', acChallenge:'', acErr:'', acBusy:false, acPush:'', acDel:false, acFresh:false,
+    instOs:'', pushNo:false,
+    clientsOpen:false, clients:null, cnames:{}, clQ:'', clF:'all', clId:'', clName:'', clMsg:'',
+    exDate:'', exFrom:'', exTo:'',
     myWaits:[], offer:null, waiters:null,
     barberPanel:null, bkName:'', bkPhone:'', bkEmail:'', bkService:null, bkDate:'', bkSlot:null, bkCustom:'', periodFrom:'', periodTo:'', dayActionsOpen:false, scheduleEdit:null,
   },
   MONTHS_AHEAD: 12,   // nombre de mois consultables vers l'avenir
 
   set(patch){ Object.assign(this.state, patch); this.render(); },
+  // mise à jour de fond (toutes les 20 s) : ne touche ni à un champ en cours de saisie, ni à une zone inchangée
+  soft(patch){ Object.assign(this.state, patch); this.render(true); },
 
   /* ---------------- stockage ----------------
      CONFIDENTIALITÉ : on ne stocke dans Firebase QUE le créneau pris
@@ -1416,7 +1487,8 @@ const App = {
   async refresh(){
     const bookings = await this.fetchStore();
     this.reconcileMine(bookings);
-    this.set({ bookings });
+    this.soft({ bookings });
+    if (Date.now() - contentAt > 300000) loadContent(true);
     if (this.state.barberAuthed) this.loadContacts();
     if (this.state.planningOpen) this.loadWaiters();
   },
@@ -1660,7 +1732,7 @@ const App = {
     this.notify(full);        // notification Telegram au barber (en arrière-plan)
     this.pushBarber(full);    // notification push (app) au barber (en arrière-plan)
     this.emailClient(full);   // email de confirmation au client (en arrière-plan) — pas de SMS ici
-    this.logHistory({ type:'created', source:'client', key, name, service:svc.name, price:svc.price });
+    this.logHistory({ type:'created', source:'client', key, name, phone, service:svc.name, price:svc.price });
     // le tél doit être enregistré AVANT de demander le rappel : c'est là que le Worker le lit
     Promise.resolve(this.saveContact(full)).then(() => this.remindIfSoon(full));
     try { rlt.push(now); localStorage.setItem('bs_bk_times', JSON.stringify(rlt)); } catch(e){}
@@ -1711,7 +1783,7 @@ const App = {
       this.emailClient(ctx);
       this.pushBarber(ctx);                  // Giovany est prévenu de l'annulation
     }
-    if (b) this.logHistory({ type:'cancelled', source:'client', key, name:b.name, service:b.service, price:b.price });
+    if (b) this.logHistory({ type:'cancelled', source:'client', key, name:b.name, phone:b.phone, service:b.service, price:b.price });
     const mine = (this.state.myBookings || []).filter(x => x.key !== key);
     try { localStorage.setItem('bs_my_bookings', JSON.stringify(mine)); } catch(e){}
     const bookings = await this.fetchStore();
@@ -1770,9 +1842,9 @@ const App = {
     requestAnimationFrame(() => { go(); setTimeout(go, 140); });
   },
 
-  /* ---------------- compte client (sans mot de passe) ----------------
-     Email -> code reçu par email -> connecté sur cet appareil. La réservation et la liste d'attente
-     reprennent alors les coordonnées toutes seules. « Continuer sans compte » reste possible. */
+  /* ---------------- compte client (email + mot de passe) ----------------
+     Création : infos + mot de passe -> code reçu par email -> connecté. Ensuite, email + mot de passe.
+     La réservation et la liste d'attente reprennent les coordonnées toutes seules. « Continuer sans compte » reste possible. */
   async acApi(path, body){
     try {
       const r = await fetch(this.cmsUrl('/account/' + path), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
@@ -1782,34 +1854,70 @@ const App = {
   },
   acStore(token, a){
     const account = { token, first:a.first, last:a.last, phone:a.phone, email:a.email };
-    try { localStorage.setItem('bs_account', JSON.stringify(account)); } catch(e){}
+    try { localStorage.setItem('bs_account', JSON.stringify(account)); localStorage.setItem('bs_ac_known', '1'); } catch(e){}
     this.state.account = account;
   },
   // au démarrage : compte mémorisé, et code en cours de saisie (l'iPhone recharge souvent l'app quand on va lire son email)
   async acInit(){
     const s = this.state;
     try { s.account = JSON.parse(localStorage.getItem('bs_account') || 'null'); s.acPush = localStorage.getItem('bs_ac_push') || ''; } catch(e){}
-    if (!s.account){
-      try {
-        const p = JSON.parse(localStorage.getItem('bs_ac_wait') || 'null');
-        if (p && Date.now() - p.at < 600000){ Object.assign(s, { acEmail:p.email, acChallenge:p.challenge, acStep:'code' }); this.openMyRdv(); }
-      } catch(e){}
-      return;
-    }
+    // déjà venu avec un compte, ou app ouverte depuis l'écran d'accueil (l'iPhone n'y reprend pas la connexion de Safari)
+    try { if (localStorage.getItem('bs_ac_known') || this.standalone()) s.acMode = 'login'; } catch(e){}
+    try {
+      const p = JSON.parse(localStorage.getItem('bs_ac_wait') || 'null');
+      if (p && Date.now() - p.at < 600000){
+        Object.assign(s, { acEmail:p.email, acChallenge:p.challenge, acWhy:p.why || 'reset', acFirst:p.first || '', acLast:p.last || '', acPhone:p.phone || '', acKey:p.key || '', acStep:'code' });
+        this.openMyRdv();
+      } else if (p) localStorage.removeItem('bs_ac_wait');
+    } catch(e){}
+    if (!s.account) return;
     const token = s.account.token, r = await this.acApi('get', { token });
     if (!s.account || s.account.token !== token) return;
     if (r.ok){ this.acStore(token, r.account); this.render(); }
     else if (r.status === 401) this.acForget();
     if (s.acPush && s.account) this.acSyncPush();
   },
-  async acSendCode(){
-    const s = this.state, email = String(s.acEmail || '').trim();
+  // le mot de passe ne quitte pas l'appareil : on envoie une clé calculée à partir de lui (le calcul prend moins d'une seconde)
+  async acDerive(email, pass){
+    const te = new TextEncoder();
+    const k = await crypto.subtle.importKey('raw', te.encode(pass.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name:'PBKDF2', hash:'SHA-256', salt:te.encode('blade-society|' + email.trim().toLowerCase()), iterations:310000 }, k, 256);
+    return Array.from(new Uint8Array(bits)).map(x => x.toString(16).padStart(2, '0')).join('');
+  },
+  acFieldsErr(){
+    const s = this.state;
+    if (s.acFirst.trim().length < 2 || !s.acLast.trim()) return 'Indiquez votre prénom et votre nom.';
+    if (!normalizePhone(s.acPhone)) return 'Numéro de téléphone invalide (ex. 06 12 34 56 78).';
+    return '';
+  },
+  acMailErr(){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.state.acEmail.trim()) ? '' : 'Adresse email invalide.'; },
+  acPassErr(){ return this.state.acPass.length < 8 ? 'Choisissez un mot de passe d’au moins 8 caractères.' : ''; },
+  // « Créer mon compte » : on vérifie tout, puis un code part par email
+  async acCreate(){
+    const s = this.state;
     if (s.acBusy) return;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ this.set({ acErr:'Adresse email invalide.' }); return; }
+    const err = this.acFieldsErr() || this.acMailErr() || this.acPassErr();
+    if (err){ this.set({ acErr:err }); return; }
     this.set({ acBusy:true, acErr:'' });
-    const r = await this.acApi('code', { email });
+    try { s.acKey = await this.acDerive(s.acEmail, s.acPass); } catch(e){ this.set({ acBusy:false, acErr:'Création impossible sur ce navigateur. Continuez sans compte.' }); return; }
+    s.acWhy = 'new';
+    await this.acSendCode();
+  },
+  async acReset(){                                      // mot de passe oublié, ou premier mot de passe d'un ancien compte
+    const s = this.state;
+    if (s.acBusy) return;
+    const err = this.acMailErr();
+    if (err){ this.set({ acErr:err }); return; }
+    Object.assign(s, { acWhy:'reset', acKey:'', acPass:'' });
+    await this.acSendCode();
+  },
+  async acSendCode(){
+    const s = this.state, email = s.acEmail.trim();
+    this.set({ acBusy:true, acErr:'' });
+    const r = await this.acApi('code', { email, why:s.acWhy });
     if (!r.ok){ this.set({ acBusy:false, acErr: r.status === 429 ? 'Trop de codes demandés. Réessayez dans une heure, ou continuez sans compte.' : 'Envoi du code impossible pour le moment.' }); return; }
-    try { localStorage.setItem('bs_ac_wait', JSON.stringify({ email, challenge:r.challenge, at:Date.now() })); } catch(e){}
+    // l'iPhone recharge souvent la page pendant qu'on lit son email : on garde de quoi reprendre (10 min, sans le mot de passe)
+    try { localStorage.setItem('bs_ac_wait', JSON.stringify({ email, challenge:r.challenge, why:s.acWhy, first:s.acFirst, last:s.acLast, phone:s.acPhone, key:s.acKey, at:Date.now() })); } catch(e){}
     this.set({ acBusy:false, acStep:'code', acCode:'', acChallenge:r.challenge });
   },
   async acVerify(){
@@ -1821,26 +1929,49 @@ const App = {
     if (!r.ok){ this.set({ acBusy:false, acErr: r.error === 'expired' ? 'Ce code a expiré. Demandez-en un nouveau.' : r.status === 429 ? 'Trop d’essais. Demandez un nouveau code.'
       : r.status === 400 ? 'Code incorrect.' : 'Connexion impossible. Réessayez.' }); return; }
     try { localStorage.removeItem('bs_ac_wait'); } catch(e){}
-    if (r.account){ this.acStore(r.token, r.account); this.set({ acBusy:false, acStep:'', acCode:'', guest:false, error:'' }); return; }
-    this.set({ acBusy:false, acStep:'profile', acToken:r.token, acCode:'' });
+    Object.assign(s, { acToken:r.token, acMayset:r.mayset || '', acCode:'', acBusy:false });
+    if (s.acWhy === 'new' && s.acKey){ s.acStep = 'profile'; return this.acSave(); }
+    if (r.account) Object.assign(s, { acFirst:r.account.first, acLast:r.account.last, acPhone:r.account.phone });
+    this.set({ acStep: r.account ? 'newpass' : 'profile' });
   },
+  // enregistre les infos (et le mot de passe si un code vient d'être validé)
   async acSave(){
-    const s = this.state, a = s.account;
+    const s = this.state, a = s.account, fresh = !!s.acMayset;
     if (s.acBusy) return;
-    const first = s.acFirst.trim(), last = s.acLast.trim();
-    if (first.length < 2 || !last){ this.set({ acErr:'Indiquez votre prénom et votre nom.' }); return; }
-    if (!normalizePhone(s.acPhone)){ this.set({ acErr:'Numéro de téléphone invalide (ex. 06 12 34 56 78).' }); return; }
-    const token = a ? a.token : s.acToken;
+    const err = this.acFieldsErr() || (fresh && !s.acKey ? this.acPassErr() : '');
+    if (err){ this.set({ acErr:err }); return; }
     this.set({ acBusy:true, acErr:'' });
-    const r = await this.acApi('save', { token, email: a ? a.email : s.acEmail, first, last, phone:s.acPhone });
-    if (!r.ok){ this.set({ acBusy:false, acErr:'Enregistrement impossible pour le moment. Réessayez.' }); return; }
+    const email = fresh ? s.acEmail.trim() : a.email, token = fresh ? s.acToken : a.token;
+    const body = { token, email, first:s.acFirst.trim(), last:s.acLast.trim(), phone:s.acPhone };
+    if (fresh){
+      try { s.acKey = s.acKey || await this.acDerive(email, s.acPass); } catch(e){ this.set({ acBusy:false, acErr:'Enregistrement impossible sur ce navigateur.' }); return; }
+      Object.assign(body, { key:s.acKey, mayset:s.acMayset });
+    }
+    const r = await this.acApi('save', body);
+    if (!r.ok){
+      if (r.error === 'code_expired'){ this.set({ acBusy:false, acStep:'reset', acKey:'', acPass:'', acMayset:'', acErr:'Le code a expiré. Demandez-en un nouveau.' }); return; }
+      this.set({ acBusy:false, acErr:'Enregistrement impossible pour le moment. Réessayez.' }); return;
+    }
     this.acStore(token, r.account);
-    this.set({ acBusy:false, acStep:'', acToken:'', guest:false, error:'' });
+    this.set({ acBusy:false, acStep:'', acToken:'', acMayset:'', acKey:'', acPass:'', acSee:false, guest:false, error:'', acFresh: s.acFresh || (fresh && s.acWhy === 'new') });
+  },
+  async acLogin(){
+    const s = this.state, email = s.acEmail.trim();
+    if (s.acBusy) return;
+    const err = this.acMailErr() || (s.acPass ? '' : 'Entrez votre mot de passe.');
+    if (err){ this.set({ acErr:err }); return; }
+    this.set({ acBusy:true, acErr:'' });
+    let key = '';
+    try { key = await this.acDerive(email, s.acPass); } catch(e){}
+    const r = await this.acApi('login', { email, key });
+    if (!r.ok){ this.set({ acBusy:false, acErr: r.status === 401 ? 'Email ou mot de passe incorrect.' : r.status === 429 ? 'Trop d’essais. Réessayez dans une heure, ou touchez « Mot de passe oublié ».' : 'Connexion impossible. Réessayez.' }); return; }
+    this.acStore(r.token, r.account);
+    this.set({ acBusy:false, acStep:'', acPass:'', acSee:false, guest:false, error:'' });
   },
   acEdit(){ const a = this.state.account; if (a) this.set({ acStep:'profile', acFirst:a.first, acLast:a.last, acPhone:a.phone, acErr:'' }); },
   acForget(){
     try { ['bs_account', 'bs_ac_push', 'bs_ac_wait'].forEach(k => localStorage.removeItem(k)); } catch(e){}
-    this.set({ account:null, acPush:'', acStep:'', acEmail:'', acCode:'', acFirst:'', acLast:'', acPhone:'', acErr:'', acDel:false });
+    this.set({ account:null, acPush:'', acMode:'login', acStep:'', acPass:'', acKey:'', acMayset:'', acToken:'', acFresh:false, acEmail:'', acCode:'', acFirst:'', acLast:'', acPhone:'', acErr:'', acDel:false });
   },
   async acLogout(){                                     // cet appareil ne doit plus recevoir les notifications du compte
     const a = this.state.account;
@@ -1872,21 +2003,53 @@ const App = {
   },
   acHtml(){
     const s = this.state, err = s.acErr ? `<div class="err">! ${esc(s.acErr)}</div>` : '';
-    if (s.acStep === 'profile') return `<div class="inputs">
-          <input data-act="acFirst" value="${esc(s.acFirst)}" placeholder="PRÉNOM" aria-label="Prénom" autocomplete="given-name">
+    const mail = `<input data-act="acEmail" value="${esc(s.acEmail)}" placeholder="ADRESSE EMAIL" aria-label="Adresse email" inputmode="email" autocapitalize="none" autocomplete="email">`;
+    const pass = (label, auto) => `<div class="ac-pw"><input data-act="acPass" type="${s.acSee ? 'text' : 'password'}" value="${esc(s.acPass)}" placeholder="${label}" aria-label="Mot de passe" autocapitalize="none" autocomplete="${auto}">
+          <button type="button" data-act="acSee">${s.acSee ? 'Cacher' : 'Voir'}</button></div>`;
+    const who = `<input data-act="acFirst" value="${esc(s.acFirst)}" placeholder="PRÉNOM" aria-label="Prénom" autocomplete="given-name">
           <input data-act="acLast" value="${esc(s.acLast)}" placeholder="NOM" aria-label="Nom" autocomplete="family-name">
-          <input data-act="acPhone" value="${esc(s.acPhone)}" placeholder="TÉLÉPHONE" aria-label="Téléphone" inputmode="tel" autocomplete="tel">
-        </div>${err}
-        <button class="submit" data-act="acSave">${s.acBusy ? 'Enregistrement…' : s.account ? 'Enregistrer' : 'Créer mon compte'}</button>
-        ${s.account ? `<div class="otp-links"><button class="lnk" data-act="acBack">Annuler</button></div>` : ''}`;
-    if (s.acStep === 'code') return `<p class="otp-help" style="margin-top:0">Code à 6 chiffres envoyé à <b>${esc(s.acEmail)}</b>. Regardez aussi dans les indésirables.</p>
+          <input data-act="acPhone" value="${esc(s.acPhone)}" placeholder="TÉLÉPHONE" aria-label="Téléphone" inputmode="tel" autocomplete="tel">`;
+    const box = (html) => `<div data-acform>${html}</div>`;
+    const back = `<button class="lnk" data-act="acBack">${s.account ? 'Annuler' : 'Retour'}</button>`;
+    if (s.acStep === 'profile' || s.acStep === 'newpass') return box(`${s.acStep === 'newpass' ? '<p class="otp-help" style="margin-top:0">Choisissez votre mot de passe (8 caractères minimum).</p>' : ''}
+        <div class="inputs">${s.acStep === 'newpass' ? '' : who}${s.acMayset && !s.acKey ? pass('NOUVEAU MOT DE PASSE', 'new-password') : ''}</div>${err}
+        <button class="submit" data-act="acSave">${s.acBusy ? 'Enregistrement…' : 'Enregistrer'}</button>
+        <div class="otp-links">${back}</div>`);
+    if (s.acStep === 'code') return box(`<p class="otp-help" style="margin-top:0">Code à 6 chiffres envoyé à <b>${esc(s.acEmail)}</b>. Regardez aussi dans les indésirables.</p>
         <div class="inputs"><input class="otp-input" data-act="acCode" value="${esc(s.acCode)}" placeholder="• • • • • •" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Code reçu par email"></div>${err}
         <button class="submit" data-act="acVerify">${s.acBusy ? 'Vérification…' : 'Valider le code'}</button>
-        <div class="otp-links"><button class="lnk" data-act="acSendCode">Renvoyer un code</button><button class="lnk" data-act="acBack">Changer d’email</button></div>`;
-    return `<p class="otp-help" style="margin-top:0">Entrez votre email : vous recevez un code, sans mot de passe. Ensuite, vous n’aurez plus à retaper vos informations.</p>
-        <div class="inputs"><input data-act="acEmail" value="${esc(s.acEmail)}" placeholder="ADRESSE EMAIL" aria-label="Adresse email" inputmode="email" autocomplete="email"></div>${err}
-        <button class="submit" data-act="acSendCode">${s.acBusy ? 'Envoi…' : 'Recevoir mon code'}</button>`;
+        <div class="otp-links"><button class="lnk" data-act="acSendCode">Renvoyer un code</button><button class="lnk" data-act="acBack">Changer d’email</button></div>`);
+    if (s.acStep === 'reset') return box(`<p class="otp-help" style="margin-top:0">Entrez l’email de votre compte : vous recevez un code, puis vous choisissez votre mot de passe.</p>
+        <div class="inputs">${mail}</div>${err}
+        <button class="submit" data-act="acReset">${s.acBusy ? 'Envoi…' : 'Recevoir mon code'}</button>
+        <div class="otp-links">${back}</div>`);
+    const isNew = s.acMode === 'new';
+    return box(`<div class="ac-tabs"><button class="${isNew ? 'on' : ''}" data-act="acMode" data-m="new" aria-pressed="${isNew}">Créer un compte</button><button class="${isNew ? '' : 'on'}" data-act="acMode" data-m="login" aria-pressed="${!isNew}">J’ai un compte</button></div>`
+      + (isNew ? `<div class="inputs">${who}${mail}${pass('MOT DE PASSE (8 MINIMUM)', 'new-password')}</div>${err}
+        <button class="submit" data-act="acCreate">${s.acBusy ? 'Un instant…' : 'Créer mon compte'}</button>`
+      : `<div class="inputs">${mail}${pass('MOT DE PASSE', 'current-password')}</div>${err}
+        <button class="submit" data-act="acLogin">${s.acBusy ? 'Connexion…' : 'Me connecter'}</button>
+        <div class="otp-links"><button class="lnk" data-act="acForgot">Mot de passe oublié ou jamais choisi</button></div>`));
   },
+  standalone(){ return !!(navigator.standalone || matchMedia('(display-mode: standalone)').matches); },
+  isIos(){ return /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1); },
+  /* notice en images : ajouter le site à l'écran d'accueil. Rien si le site est déjà ouvert depuis son icône. */
+  installHtml(intro){
+    if (this.standalone()) return '';
+    const os = this.state.instOs || (/Android/.test(navigator.userAgent) ? 'android' : 'ios');
+    const steps = os === 'ios'
+      ? ['Dans Safari, touchez <b>•••</b> puis <b>Partager</b>. Sur certains iPhone, le bouton Partager est déjà visible en bas.', 'Descendez dans la liste et touchez <b>Sur l’écran d’accueil</b>.', 'Laissez <b>Ouvrir comme app web</b> activé, puis touchez <b>Ajouter</b>.']
+      : ['Dans Chrome, touchez les <b>trois points</b> en haut à droite.', 'Touchez <b>Ajouter à l’écran d’accueil</b>.', 'Touchez <b>Installer</b> : l’icône apparaît sur votre téléphone.'];
+    return `<div class="inst">
+      <div class="it">Gardez Blade Society sur votre téléphone</div>
+      <p>${intro || 'Ajoutez l’icône à votre écran d’accueil : vous réservez en un geste, comme avec une application.'}</p>
+      <div class="ac-tabs">${[['ios','iPhone'],['android','Android']].map(([k, l]) => `<button class="${os === k ? 'on' : ''}" data-act="instOs" data-os="${k}" aria-pressed="${os === k}">${l}</button>`).join('')}</div>
+      ${os === 'android' && this._install ? '<button class="btn-chrome" data-act="instGo" style="width:100%;margin-bottom:16px">Installer maintenant</button>' : ''}
+      <ol class="inst-row" tabindex="0" aria-label="Les 3 étapes en images">${steps.map((t, i) => `<li><img src="assets/install/${os}-${i + 1}.webp" width="456" height="600" alt="" loading="lazy"><span>${i + 1}. ${t}</span></li>`).join('')}</ol>
+      <p>Ouvrez ensuite Blade Society avec sa nouvelle icône et connectez-vous avec votre email et votre mot de passe.</p>
+    </div>`;
+  },
+  async instGo(){ const p = this._install; if (!p) return; this._install = null; try { await p.prompt(); } catch(e){} this.render(); },
   // bloc « coordonnées » commun à la réservation et à la liste d'attente
   coordsHtml(act, label){
     const s = this.state, a = s.account, err = s.error ? `<div class="err">! ${esc(s.error)}</div>` : '';
@@ -1898,31 +2061,37 @@ const App = {
         </div>${go}
         ${CFG.PUSH_ENDPOINT ? `<div class="otp-links"><button class="lnk" data-act="acUse">Me connecter ou créer un compte</button></div>` : ''}`;
     if (a && !s.acStep) return `<div class="ac-id"><b>${esc(a.first)} ${esc(a.last)}</b><br>${esc(a.phone)}<br>${esc(a.email)}</div>${go}
-        <div class="otp-links"><button class="lnk" data-act="acEdit">Modifier mes infos</button><button class="lnk" data-act="acLogout">Ce n’est pas moi</button></div>`;
-    return `${err}${this.acHtml()}${a ? '' : `<div class="otp-links"><button class="lnk" data-act="acGuest">Continuer sans compte</button></div>`}`;
+        <div class="otp-links"><button class="lnk" data-act="acEdit">Modifier mes infos</button><button class="lnk" data-act="acLogout">Ce n’est pas moi</button></div>${s.acFresh ? this.installHtml() : ''}`;
+    return `${err}${this.acHtml()}${a ? '' : `<button class="ghost ac-guest" data-act="acGuest">Continuer sans compte</button>${s.acMode === 'new' && !s.acStep ? this.installHtml() : ''}`}`;
   },
   // iPhone / iPad hors app installée : Apple y interdit les notifications
-  iosBrowser(){ return (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1))
-    && !(navigator.standalone || matchMedia('(display-mode: standalone)').matches); },
+  iosBrowser(){ return this.isIos() && !this.standalone(); },
   pushHtml(code, on){
     const s = this.state;
     if (on) return `<p>Notifications activées sur cet appareil.</p>`;
-    if (this.iosBrowser()) return `<div class="ios-help"><b>Recevoir une notification sur iPhone</b><ol>
-        <li>Touchez le bouton Partager, puis «&nbsp;Sur l’écran d’accueil&nbsp;».</li>
-        <li>Ouvrez Blade Society avec la nouvelle icône.</li>
-        <li>Touchez «&nbsp;Mon compte&nbsp;», sous le planning, et ${s.account ? 'connectez-vous avec le même email' : 'créez votre compte'}.</li>
-        <li>Touchez «&nbsp;Activer les notifications&nbsp;».</li></ol>${s.account ? 'Sinon, vous serez prévenu par email.' : 'Sans compte, vous serez prévenu par email.'}</div>`;
+    if (this.iosBrowser()) return this.installHtml(`Vous serez prévenu par email. Pour recevoir <b>aussi une notification</b> sur iPhone, Apple demande d’ajouter d’abord l’icône à l’écran d’accueil.`)
+      .replace('votre mot de passe.', 'votre mot de passe. Touchez « Mon compte » sous le planning, puis « Activer les notifications ».');
+    if (s.pushNo || ('Notification' in window && Notification.permission === 'denied')){
+      const how = this.isIos() ? 'Réglages de l’iPhone, puis Notifications, puis Blade Society, puis « Autoriser les notifications ».'
+        : !/Android/.test(navigator.userAgent) ? 'Cliquez sur l’icône à gauche de l’adresse du site, puis autorisez les notifications.'
+        : this.standalone() ? 'Réglages du téléphone, puis Applications, puis Blade Society, puis Notifications, puis « Autoriser ».'
+        : 'Touchez l’icône à gauche de l’adresse du site, puis Autorisations, puis Notifications, puis « Autoriser ». Vérifiez aussi que les notifications de Chrome sont autorisées dans les réglages du téléphone.';
+      return `<div class="ios-help"><b>Vous serez prévenu par email.</b><br>Les notifications sont bloquées sur cet appareil. Pour les recevoir en plus :<br>${how}<br>En navigation privée, elles ne fonctionnent pas.
+        <div class="otp-links" style="margin-top:10px"><button class="lnk" data-act="waitpush" data-code="${esc(code)}">C’est fait, réessayer</button></div></div>`;
+    }
     return this.canWaitPush() ? `<button class="btn-chrome" data-act="waitpush" data-code="${esc(code)}" style="margin-bottom:12px">Activer les notifications</button>` : '';
   },
   renderAccount(){
     const s = this.state, a = s.account;
     if (!CFG.PUSH_ENDPOINT) return '';
-    return `<div class="myr-sec">// Mon compte</div><div class="ac-box">${!a || s.acStep ? this.acHtml() : `
+    return `<div class="myr-sec">// Mon compte</div><div class="ac-box">${!a || s.acStep ? this.acHtml() + (!a && s.acMode === 'new' && !s.acStep ? this.installHtml() : '') : `
+      ${s.acFresh ? '<p><b>Votre compte est créé.</b></p>' : ''}
       <div class="ac-id"><b>${esc(a.first)} ${esc(a.last)}</b><br>${esc(a.phone)}<br>${esc(a.email)}</div>
       ${this.pushHtml('', s.acPush)}
       ${s.acErr ? `<div class="err">! ${esc(s.acErr)}</div>` : ''}
-      <div class="otp-links"><button class="lnk" data-act="acEdit">Modifier</button><button class="lnk" data-act="acLogout">Me déconnecter</button>
-        <button class="lnk" data-act="acDelete">${s.acDel ? 'Confirmer la suppression' : 'Supprimer mon compte'}</button></div>`}</div>`;
+      <div class="otp-links"><button class="lnk" data-act="acEdit">Modifier</button><button class="lnk" data-act="acForgot">Changer mon mot de passe</button><button class="lnk" data-act="acLogout">Me déconnecter</button>
+        <button class="lnk" data-act="acDelete">${s.acDel ? 'Confirmer la suppression' : 'Supprimer mon compte'}</button></div>
+      ${s.acFresh && !this.iosBrowser() ? this.installHtml() : ''}`}</div>`;
   },
 
   /* ---------------- liste d'attente ----------------
@@ -2002,8 +2171,10 @@ const App = {
     this._pushBusy = true;
     let error = '';
     try {
-      if (await Notification.requestPermission() !== 'granted') error = 'Notifications refusées. Vous serez prévenu par email.';
-      else {
+      const p = await Notification.requestPermission();
+      this.state.pushNo = p === 'denied';                // l'aide affichée par pushHtml explique comment les débloquer
+      if (p === 'default') error = 'Pour les recevoir, touchez à nouveau le bouton puis « Autoriser ».';
+      else if (p === 'granted') {
         const reg = await navigator.serviceWorker.ready, a = this.state.account;
         const sub = await reg.pushManager.getSubscription()
           || await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: urlB64ToU8(CFG.VAPID_PUBLIC_KEY) });
@@ -2149,12 +2320,194 @@ const App = {
     if (!force && Date.now() - (this._waitersAt || 0) < 120000) return;
     this._waitersAt = Date.now();
     const r = await this.waitApi('list', { pw:this.barberToken() });
-    if (r.ok) this.set({ waiters:r.list });
+    if (r.ok) this.soft({ waiters:r.list });
   },
   async removeWaiter(code){
     const r = await this.waitApi('leave', { code });
     if (r.ok || r.status === 404) this.set({ waiters:(this.state.waiters || []).filter(w => w.code !== code) });
     else this.set({ barberError:'Retrait impossible pour le moment.' });
+  },
+  /* ---------------- fichier clients (réservé à Giovany) ----------------
+     Un client = un numéro de téléphone (à défaut un email, à défaut un nom). On réunit les comptes, tous les
+     rendez-vous du planning et les annulations du journal. Le nom interne n'est vu que par Giovany. */
+  async barberApi(path, body){
+    try {
+      const r = await fetch(this.cmsUrl(path), { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({ pw:this.barberToken() }, body)) });
+      const d = await r.json().catch(() => ({}));
+      return Object.assign({ status:r.status }, d, { ok: r.ok && !!d.ok });
+    } catch(e){ return { ok:false, status:0 }; }
+  },
+  async loadClients(){
+    if (!CFG.PUSH_ENDPOINT || !this.state.barberAuthed) return;
+    const r = await this.barberApi('/clients', {});
+    if (r.ok) this.soft({ clients:r.accounts, cnames:r.names || {} });
+    else if (!this.state.clients) this.soft({ clMsg:'Comptes clients indisponibles pour le moment.' });
+  },
+  openClients(){
+    document.body.style.overflow = 'hidden';
+    this.set({ clientsOpen:true, clId:'', clMsg:'' });
+    this.loadContacts(); this.loadClients(); this.loadHistory();
+  },
+  closeClients(){ document.body.style.overflow = ''; this.set({ clientsOpen:false, clId:'' }); },
+  book(){
+    const s = this.state, k = [s.bookings, s.contacts, s.clients, s.history];
+    if (this._book && this._book.k.every((x, i) => x === k[i])) return this._book;
+    const plain = (n) => String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const telOf = (p) => (normalizePhone(p) || '').replace('+', ''), mailOf = (m) => String(m || '').trim().toLowerCase();
+    const list = {}, byMail = {}, byName = {}, idOf = {}, contacts = s.contacts || {};
+    const get = (id) => list[id] || (list[id] = { id, name:'', phone:'', email:'', since:0, visits:[], events:[] });
+    const keys = Object.keys(s.bookings).filter(x => s.bookings[x] && !s.bookings[x].blocked).sort();
+    for (const a of (s.clients || [])){
+      const tel = telOf(a.phone), id = tel ? 't:' + tel : 'm:' + mailOf(a.email);
+      Object.assign(get(id), { name:(a.first + ' ' + a.last).trim(), phone:a.phone, email:a.email, since:a.since || 1 });
+      byMail[mailOf(a.email)] = id;
+    }
+    for (const x of keys){ const c = contacts[x] || {}, m = mailOf(c.email), tel = telOf(c.phone); if (m && tel && !byMail[m]) byMail[m] = 't:' + tel; }
+    const add = (x, id) => {
+      const b = s.bookings[x], c = contacts[x] || {}, cl = get(id);
+      if (!cl.since){ if (b.name || c.name) cl.name = b.name || c.name; if (c.phone) cl.phone = c.phone; if (c.email) cl.email = c.email; }
+      cl.visits.push({ key:x, service:b.service, price:b.price, name:b.name || '' });
+      idOf[x] = id;
+      const p = plain(b.name); if (p) (byName[p] = byName[p] || new Set()).add(id);
+    };
+    const later = [];
+    for (const x of keys){
+      const c = contacts[x] || {}, tel = telOf(c.phone), m = mailOf(c.email);
+      if (tel) add(x, 't:' + tel); else if (m) add(x, byMail[m] || 'm:' + m); else later.push(x);
+    }
+    for (const id in list){ const p = plain(list[id].name); if (p) (byName[p] = byName[p] || new Set()).add(id); }
+    // sans coordonnées : rattaché au client du même nom complet s'il n'y en a qu'un, sinon fiche à part
+    const only = (n) => { const p = plain(n), o = byName[p]; return o && o.size === 1 && p.indexOf(' ') > 0 ? Array.from(o)[0] : ''; };
+    const found = later.map(x => only(s.bookings[x].name));
+    later.forEach((x, i) => { const p = plain(s.bookings[x].name); if (p && p !== 'client') add(x, found[i] || 'n:' + p.slice(0, 100)); });
+    for (const e of (s.history || [])){
+      if (e.type === 'created') continue;
+      const id = e.phone ? 't:' + e.phone : (only(e.name) || (list['n:' + plain(e.name)] ? 'n:' + plain(e.name) : ''));
+      if (!id || (!e.phone && !list[id])) continue;
+      const cl = get(id); if (!cl.name) cl.name = e.name;
+      if (!cl.phone && e.phone) cl.phone = '+' + e.phone;
+      cl.events.push(e);
+    }
+    return this._book = { k, idOf, list:Object.values(list) };
+  },
+  // nom affiché à Giovany pour un rendez-vous : celui qu'il a choisi, sinon celui du client
+  nameFor(key, name){ return this.state.cnames[this.book().idOf[key]] || name; },
+  clShown(c){ return this.state.cnames[c.id] || c.name || c.phone || c.email; },
+  clNow(){ return parisTodayIso() + '_' + minToTime(parisNowMin()); },
+  frPhone(p){ const n = normalizePhone(p) || ''; return n.indexOf('+33') === 0 ? ('0' + n.slice(3)).replace(/(\d\d)(?=\d)/g, '$1 ') : String(p || ''); },
+  clientRows(){
+    const s = this.state, plain = (n) => String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = plain(s.clQ).trim(), dig = q.replace(/\D/g, '').replace(/^0/, ''), now = this.clNow();
+    const last = (c) => { const v = c.visits.filter(x => x.key <= now); return v.length ? v[v.length - 1].key : ''; };
+    const rank = (c) => last(c) || (c.visits[0] || {}).key || (c.since > 1 ? isoOf(new Date(c.since)) : '');
+    const list = this.book().list.filter(c => (s.clF === 'all' || c.since)
+      && (!q || plain([s.cnames[c.id], c.name, c.email].join(' ')).indexOf(q) >= 0 || (dig.length > 2 && !/[a-z@]/.test(q) && String(normalizePhone(c.phone) || '').indexOf(dig) >= 0)))
+      .sort((a, z) => rank(a) > rank(z) ? -1 : 1);
+    if (!list.length) return `<div class="hist-empty">${q ? 'Aucun client ne correspond à cette recherche.' : s.clF === 'all' ? 'Aucun client pour le moment.' : 'Aucun compte créé pour le moment.'}</div>`;
+    return list.slice(0, 80).map(c => { const l = last(c), n = c.visits.filter(x => x.key <= now).length; return `<button class="cl-row" data-act="clopen" data-id="${esc(c.id)}">
+        <span class="cl-n">${esc(this.clShown(c))}${c.since ? '<span class="cl-tag">Compte</span>' : ''}</span>
+        <span class="cl-s">${esc([this.frPhone(c.phone), c.email].filter(Boolean).join(' · ') || 'Pas de coordonnées')}</span>
+        <span class="cl-c">${n} visite${n > 1 ? 's' : ''}${l ? '<br>' + esc(this.shortDate(l)) : ''}</span>
+      </button>`; }).join('') + (list.length > 80 ? `<div class="hist-empty" style="margin-top:14px">${list.length - 80} autres clients : tapez un nom ou un numéro pour les trouver.</div>` : '');
+  },
+  shortDate(key){ const p = key.slice(0, 10).split('-'); return p[2] + '/' + p[1] + '/' + p[0].slice(2); },
+  renderClients(){
+    const s = this.state, note = s.clMsg ? `<div class="err">! ${esc(s.clMsg)}</div>` : '';
+    if (s.clId) return this.renderClient(note);
+    const all = this.book().list;
+    if (!s.clients && !s.clMsg) return '<div class="hist-empty">Chargement des clients…</div>';
+    const tab = (f, l, n) => `<button class="hist-tab${s.clF === f ? ' on' : ''}" data-act="clfilter" data-f="${f}">${l}<span>${n}</span></button>`;
+    return `${note}<input class="cl-q" type="search" data-act="clq" value="${esc(s.clQ)}" placeholder="Nom, téléphone ou email" aria-label="Rechercher un client">
+      <div class="hist-tabs">${tab('all', 'Tous', all.length)}${tab('ac', 'Avec un compte', all.filter(c => c.since).length)}</div>
+      <div id="clList">${this.clientRows()}</div>`;
+  },
+  renderClient(note){
+    const s = this.state, c = this.book().list.find(x => x.id === s.clId);
+    const back = '<button class="lnk" data-act="clback">‹ Tous les clients</button>';
+    if (!c) return back + '<div class="hist-empty" style="margin-top:16px">Ce client n’a plus de rendez-vous ni de compte.</div>';
+    const now = this.clNow(), past = c.visits.filter(v => v.key <= now), next = c.visits.filter(v => v.key > now);
+    const nc = c.events.filter(e => e.type === 'cancelled').length;
+    const row = (ic, cls, act, key, more, old) => `<div class="hist-row"><div class="hist-ic ${cls}">${ic}</div><div class="hist-main">
+        <div class="hist-top"><span class="hist-name">${esc(this.prettyDate(key.slice(0, 10)))}${key.slice(11) ? ' · ' + esc(frTime(key.slice(11))) : ''}</span><span class="hist-act ${cls}">${act}</span></div>
+        <div class="hist-rdv">${esc(more)}</div>${old ? `<div class="hist-from">${esc(old)}</div>` : ''}</div></div>`;
+    const items = c.visits.map(v => ({ k:v.key, h: row(v.key > now ? '→' : '✓', v.key > now ? 'mv' : 'ok', v.key > now ? 'À venir' : 'Passé', v.key,
+        [v.service, v.price].filter(Boolean).join(' · '), v.name && v.name !== c.name ? 'au nom de ' + v.name : '') }))
+      .concat(c.events.filter(e => e.date).map(e => { const k = e.date + '_' + (e.time || ''), by = e.source === 'barber' ? 'par vous' : 'par le client';
+        return { k, h: row(e.type === 'moved' ? '↪' : '✕', e.type === 'moved' ? 'mv' : 'no', (e.type === 'moved' ? 'Déplacé ' : 'Annulé ') + by, k, e.service || '',
+          e.type === 'moved' && e.oldDate ? 'depuis ' + this.labelOf(e.oldDate) + (e.oldTime ? ' · ' + frTime(e.oldTime) : '') : '') }; }))
+      .sort((a, z) => a.k > z.k ? -1 : 1);
+    return `<div class="cl-d">${back}
+      <h3>${esc(this.clShown(c))}</h3>
+      ${s.cnames[c.id] ? `<div>Nom donné par le client : ${esc(c.name || 'aucun')}</div>` : ''}
+      ${c.phone ? `<div><a href="tel:${esc((normalizePhone(c.phone) || c.phone))}">📞 ${esc(this.frPhone(c.phone))}</a></div>` : ''}
+      ${c.email ? `<div><a href="mailto:${esc(c.email)}">✉ ${esc(c.email)}</a></div>` : ''}
+      <div>${c.since > 1 ? 'Compte créé le ' + esc(this.shortDate(isoOf(new Date(c.since)))) : c.since ? 'A un compte' : 'Pas de compte'}</div>
+      <div class="cl-nums"><div><b>${past.length}</b>visite${past.length > 1 ? 's' : ''}</div><div><b>${next.length}</b>à venir</div><div><b>${nc}</b>annulé${nc > 1 ? 's' : ''}</div></div>
+      <div class="cl-ren"><label class="blab" for="clName" style="margin-top:0">Nom affiché chez vous</label>
+        <input class="bfield" id="clName" data-act="clname" value="${esc(s.clName)}" maxlength="60" placeholder="${esc(c.name || 'Nom')}">
+        <p style="margin:8px 0 14px;font-size:12px">Vous seul voyez ce nom. Videz le champ pour revenir au nom du client.</p>
+        ${note}<button class="submit" data-act="clsave">${s.submitting ? 'Enregistrement…' : 'Enregistrer le nom'}</button></div>
+      <div class="res-lab">// Historique</div>
+      ${items.length ? `<div class="hist-list">${items.map(x => x.h).join('')}</div>` : '<div class="hist-empty">Aucun rendez-vous pour le moment.</div>'}
+    </div>`;
+  },
+  openClient(id){
+    const c = this.book().list.find(x => x.id === id); if (!c) return;
+    this.set({ clId:id, clName:this.clShown(c), clMsg:'' });
+    document.getElementById('clients').scrollTop = 0;
+  },
+  async saveClientName(){
+    const s = this.state, c = this.book().list.find(x => x.id === s.clId);
+    if (!c || s.submitting) return;
+    const name = s.clName.trim();
+    this.set({ submitting:true, clMsg:'' });
+    const r = await this.barberApi('/clients/rename', { id:c.id, name: name === c.name ? '' : name });
+    if (!r.ok){ this.set({ submitting:false, clMsg:'Enregistrement impossible pour le moment. Réessayez.' }); return; }
+    this.state.cnames = r.names;
+    this.set({ submitting:false, clName:this.clShown(c) });
+  },
+
+  /* ---------------- créneaux ajoutés hors horaires (Giovany) ---------------- */
+  // heures à ouvrir d'après le formulaire : {times} ou {err}
+  extraPlan(){
+    const s = this.state, date = normDate(s.exDate), from = normTime(s.exFrom), to = normTime(s.exTo);
+    if (!date) return { err:'Choisissez un jour.' };
+    if (!from) return { err:'Choisissez l’heure de début.' };
+    const times = [];
+    if (!to) times.push(from);
+    else for (let m = timeToMin(from); m + SLOT_MIN <= timeToMin(to); m += SLOT_MIN) times.push(minToTime(m));
+    if (!times.length) return { err:'Il faut au moins 45 min entre le début et la fin.' };
+    if (date < parisTodayIso() || !slotStillOpen(date, times[0])) return { err:'Cette heure est déjà passée.' };
+    const have = slotsForDate(date), fresh = times.filter(t => have.indexOf(t) < 0 && !s.bookings[date + '_' + t]);
+    if (!fresh.length) return { err:'Ces créneaux existent déjà ce jour-là.' };
+    for (const t of fresh){
+      const near = agendaSlots(date, s.bookings).find(u => Math.abs(timeToMin(u) - timeToMin(t)) < SLOT_MIN);
+      if (near) return { err:frTime(t) + ' chevauche le créneau de ' + frTime(near) + ' (séances de 45 min).' };
+    }
+    return { date, times:fresh };
+  },
+  extraInfo(){
+    const s = this.state, p = s.exFrom ? this.extraPlan() : {}, nw = normDate(s.exDate) ? this.waitersFor(s.exDate).length : 0;
+    return `${p.times ? `<p style="font-family:'Space Mono',monospace;font-size:13px;line-height:1.7;margin:14px 0">${p.times.length > 1 ? 'Créneaux ouverts' : 'Créneau ouvert'} : ${p.times.map(frTime).join(', ')}${nw ? '<br>' + nw + (nw > 1 ? ' personnes attendent' : ' personne attend') + ' ce jour-là : la liste d’attente est prévenue en premier.' : ''}</p>` : ''}
+        ${(p.err || s.barberError) ? `<div class="err" style="margin-top:12px">! ${esc(p.err || s.barberError)}</div>` : ''}`;
+  },
+  async addExtra(){
+    if (this.state.submitting) return;
+    const p = this.extraPlan();
+    if (p.err){ this.set({ barberError:p.err }); return; }
+    this.set({ submitting:true, barberError:'' });
+    const r = await this.barberApi('/extra', { date:p.date, times:p.times });
+    if (!r.ok){ this.set({ submitting:false, barberError:'Enregistrement impossible pour le moment. Réessayez.' }); return; }
+    extraSlots = r.extra;
+    if (this.waitersFor(p.date).length) for (const t of p.times) await this.barberApi('/wait/release', { key:p.date + '_' + t, open:true });   // les inscrits de ce jour d'abord
+    const [y, m] = p.date.split('-').map(Number), bookings = await this.fetchStore();
+    this.set({ bookings, submitting:false, barberPanel:null, exFrom:'', exTo:'', barberDay:p.date, barberCalY:y, barberCalM:m - 1 });
+    this.loadWaiters(true);
+  },
+  async delExtra(key){
+    const r = await this.barberApi('/extra', { date:key.slice(0, 10), times:[key.slice(11)], off:true });
+    if (r.ok){ extraSlots = r.extra; this.set({ barberError:'' }); }
+    else this.set({ barberError:'Retrait impossible pour le moment. Réessayez.' });
   },
   renderWaiters(list){
     if (!list.length) return '';
@@ -2163,7 +2516,7 @@ const App = {
       ${list.map((w, i) => `<div class="aslot">
         <span class="t">${i + 1}</span>
         <div class="info">
-          <div class="sv">${esc(w.name)}</div>
+          <div class="sv">${esc(this.state.cnames['t:' + (normalizePhone(w.phone) || '').replace('+', '')] || w.name)}</div>
           <div class="nm">${esc(w.service || '')} · ${esc(this.partLabel(w.part))}</div>
           <a class="nm-tel" href="tel:${esc(w.phone)}">📞 ${esc(w.phone)}</a>
         </div>
@@ -2245,7 +2598,7 @@ const App = {
         date:m.date, time:m.time, cancelled:true };
       this.emailClient(ctx);
       this.pushBarber(ctx);
-      this.logHistory({ type:'cancelled', source:'client', key:m.key, name:m.slot.name, service:m.slot.service, price:m.slot.price });
+      this.logHistory({ type:'cancelled', source:'client', key:m.key, name:m.slot.name, phone:m.phone, service:m.slot.service, price:m.slot.price });
     }
     this.set({ bookings, myBookings:mine, manage: Object.assign({}, m, { done:true }) });
   },
@@ -2302,7 +2655,7 @@ const App = {
       date:newDate, time:newTime, key:newKey, tok:newTok, moved:true, oldDate:r.oldDate, oldTime:r.oldTime };
     this.emailClient(ctx);                          // email "rendez-vous modifié" au client
     this.pushBarber(ctx);                           // notif push au barber (déplacé)
-    this.logHistory({ type:'moved', source:'client', key:newKey, oldKey:r.oldKey, name:keepName, service:keepService, price:keepPrice });
+    this.logHistory({ type:'moved', source:'client', key:newKey, oldKey:r.oldKey, name:keepName, phone:r.phone, service:keepService, price:keepPrice });
     let mine = (this.state.myBookings || []).filter(b => b.key !== r.oldKey);
     mine = mine.concat([{ key:newKey, service:keepService, price:keepPrice, serviceNo:keepSvcNo,
       name:keepName, email:r.email, phone:r.phone, tok:newTok, date:newDate, time:newTime }]);
@@ -2344,20 +2697,22 @@ const App = {
   // le serveur refuse le jeton (mot de passe changé ou session expirée) : on redemande le mot de passe
   sessionExpired(){
     try { localStorage.removeItem(LS_BARBER); } catch(e){}
-    this.set({ barberAuthed:false, contacts:null, waiters:null, history:null, barberError:'Session expirée, reconnectez-vous.' });
+    this.set({ barberAuthed:false, contacts:null, waiters:null, history:null, clients:null, cnames:{}, clientsOpen:false, barberError:'Session expirée, reconnectez-vous.' });
     this.refreshNav();
   },
   barberLogout(){
     try { localStorage.removeItem(LS_BARBER); } catch(e){}
     document.body.style.overflow = '';
-    this.set({ barberAuthed:false, barberOpen:false, planningOpen:false, contacts:null, waiters:null, history:null });
+    this.set({ barberAuthed:false, barberOpen:false, planningOpen:false, clientsOpen:false, contacts:null, waiters:null, history:null, clients:null, cnames:{} });
     this.refreshNav();
   },
   // affiche le lien "Planning" du menu uniquement quand Giovany est connecté
   refreshNav(){
     const disp = this.state.barberAuthed ? 'flex' : 'none';
+    document.querySelector('nav').classList.toggle('barber', !!this.state.barberAuthed);
     const p = document.getElementById('navPlanning'); if (p) p.style.display = disp;
     const h = document.getElementById('navHistorique'); if (h) h.style.display = disp;
+    const cl = document.getElementById('navClients'); if (cl) cl.style.display = disp;
     const m = document.getElementById('navModifs');   if (m) m.style.display = disp;
     // « Mes RDV » : visible dès que le client a réservé au moins une fois sur cet appareil,
     // avec une pastille rouge indiquant le nombre de rendez-vous en cours
@@ -2413,7 +2768,7 @@ const App = {
       if (r.status === 401) return this.sessionExpired();
       if (!r.ok) return;
       const d = await r.json();
-      this.set({ contacts: d.contacts || {} });
+      this.soft({ contacts: d.contacts || {} });
     } catch(e){}
   },
   async addPhoto(input){
@@ -2578,7 +2933,7 @@ const App = {
       return `<div class="hist-row">
         <div class="hist-ic ${l.cls}">${l.ic}</div>
         <div class="hist-main">
-          <div class="hist-top"><span class="hist-name">${esc(e.name || 'Client')}</span><span class="hist-act ${l.cls}">${esc(l.txt)}</span></div>
+          <div class="hist-top"><span class="hist-name">${esc((e.phone && s.cnames['t:' + e.phone]) || e.name || 'Client')}</span><span class="hist-act ${l.cls}">${esc(l.txt)}</span></div>
           <div class="hist-rdv">${esc(rdv)}${e.service ? ' — ' + esc(e.service) : ''}${e.price ? ' · ' + esc(e.price) : ''}</div>
           ${from}
           <div class="hist-when">${esc(when)}</div>
@@ -2626,6 +2981,7 @@ const App = {
     this.set({ planningOpen:true, barberPanel:null });
     this.loadContacts();
     this.loadWaiters(true);
+    if (!this.state.clients) this.loadClients();          // pour les noms choisis par Giovany
     setTimeout(() => { const el = document.getElementById('planning'); if (el) el.scrollTop = 0; }, 0);
   },
   closePlanning(){ document.body.style.overflow = ''; this.set({ planningOpen:false, barberPanel:null }); },
@@ -2686,7 +3042,7 @@ const App = {
         service:sl.service || '', price:sl.price || '',
         date:key.slice(0, us), time:key.slice(us + 1), cancelled:true });
     }
-    if (sl && !sl.blocked) this.logHistory({ type:'cancelled', source:'barber', key, name:sl.name, service:sl.service, price:sl.price });
+    if (sl && !sl.blocked) this.logHistory({ type:'cancelled', source:'barber', key, name:sl.name, phone:c && c.phone, service:sl.service, price:sl.price });
     // si ce créneau était aussi dans « Mes rendez-vous » de cet appareil (Gio est client + barber),
     // on l'y retire pour qu'il ne reste pas affiché comme « en cours »
     const mine = (this.state.myBookings || []).filter(x => x.key !== key);
@@ -2758,7 +3114,7 @@ const App = {
     // tél/email enregistrés (pour le planning + les notifications).
     // Avec un email : le client reçoit la confirmation ET le rappel, comme une résa en ligne.
     if (phone || email) await this.saveContact({ key, name, phone, email });
-    this.logHistory({ type:'created', source:'barber', key, name, service:svc.name, price:svc.price });
+    this.logHistory({ type:'created', source:'barber', key, name, phone, service:svc.name, price:svc.price });
     if (email){
       const us = key.indexOf('_');
       this.emailClient({ name, email, phone, service:svc.name, price:svc.price,
@@ -2797,7 +3153,7 @@ const App = {
     }
     await this.releaseSlot(oldKey, sl.tok);                 // libère l'ancienne heure (ou la propose à la liste d'attente)
     await this.moveContact(oldKey, newKey);                 // le tél du client suit le créneau
-    this.logHistory({ type:'moved', source:'barber', key:newKey, oldKey, name:sl.name, service:sl.service, price:sl.price });
+    this.logHistory({ type:'moved', source:'barber', key:newKey, oldKey, name:sl.name, phone:((this.state.contacts || {})[oldKey] || {}).phone, service:sl.service, price:sl.price });
     const bookings = await this.fetchStore();
     await this.loadContacts();
     // on suit le rendez-vous s'il a changé de jour, sinon Giovany le croirait disparu
@@ -2837,7 +3193,7 @@ const App = {
     if (c.open && (!c.ranges || !c.ranges.length)) c.ranges = [['11:00','20:00']];
     this.set({ scheduleEdit: sc, barberError:'' });
   },
-  schedAddRange(wd){ const sc = this.state.scheduleEdit; if (!sc) return; sc[wd].ranges = sc[wd].ranges || []; sc[wd].ranges.push(['11:00','20:00']); this.set({ scheduleEdit: sc }); },
+  schedAddRange(wd){ const sc = this.state.scheduleEdit; if (!sc) return; sc[wd].ranges = sc[wd].ranges || []; { const l = sc[wd].ranges[sc[wd].ranges.length - 1], m = l && l[1] ? timeToMin(l[1]) : 600; sc[wd].ranges.push([minToTime(Math.min(m, 1380)), minToTime(Math.min(m + SLOT_MIN, 1435))]); } this.set({ scheduleEdit: sc }); },
   schedRmRange(wd, ri){ const sc = this.state.scheduleEdit; if (!sc) return; sc[wd].ranges.splice(ri, 1); if (!sc[wd].ranges.length) sc[wd].open = false; this.set({ scheduleEdit: sc }); },
   async saveSchedule(){
     const sc = this.state.scheduleEdit;
@@ -2857,7 +3213,7 @@ const App = {
 
   /* ---------------- calendrier ---------------- */
   todayMidnight(){ const t = new Date(); t.setHours(0,0,0,0); return t; },
-  isOpenDay(d){ const cfg = getSchedule()[d.getDay()]; return !!(cfg && cfg.open && cfg.ranges && cfg.ranges.length); },   // ouvert selon les horaires par jour
+  isOpenDay(d){ if ((extraSlots[isoOf(d)] || []).length) return true; const cfg = getSchedule()[d.getDay()]; return !!(cfg && cfg.open && cfg.ranges && cfg.ranges.length); },   // ouvert selon les horaires par jour
   labelOf(iso){
     const [y,m,d] = iso.split('-').map(Number);
     const dt = new Date(y, m-1, d);
@@ -3160,7 +3516,7 @@ const App = {
             <span class="t">${frTime(t)}</span><span class="bar" style="background:${col}"></span>
             <div class="info">
               <div class="sv" style="color:${col}">${esc(sl.service || 'RDV')}${sl.price ? ' · ' + esc(sl.price) : ''}</div>
-              <div class="nm">${esc(sl.name || 'Client')}</div>
+              <div class="nm">${esc(App.nameFor(key, sl.name) || 'Client')}</div>
               ${ph ? `<a class="nm-tel" href="tel:${esc(ph)}">📞 ${esc(ph)}</a>` : ''}
             </div>
             <div class="aslot-acts">
@@ -3168,7 +3524,7 @@ const App = {
               <button data-act="cancel" data-key="${esc(key)}">Libérer</button>
             </div>
           </div>` + (editing ? `<div class="aslot-edit">
-            <div class="ae-lab">Déplacer le rendez-vous de ${esc(sl.name || 'ce client')}</div>
+            <div class="ae-lab">Déplacer le rendez-vous de ${esc(App.nameFor(key, sl.name) || 'ce client')}</div>
             <label class="blab">Jour</label>
             <input class="bfield" type="date" data-act="editDate" value="${esc(s.editDate)}">
             <label class="blab">Heure</label>
@@ -3186,8 +3542,8 @@ const App = {
         </div>`;
         return `<div class="aslot is-free">
           <span class="t">${frTime(t)}</span><span class="bar"></span>
-          <div class="info"><div class="sv">Libre</div></div>
-          <button data-act="block" data-key="${esc(key)}">Bloquer</button>
+          <div class="info"><div class="sv">Libre${isExtra(day, t) ? ' · ajouté' : ''}</div></div>
+          ${isExtra(day, t) ? `<button data-act="extradel" data-key="${esc(key)}">Retirer</button>` : `<button data-act="block" data-key="${esc(key)}">Bloquer</button>`}
         </div>`;
       }
 
@@ -3252,7 +3608,7 @@ const App = {
       const sl = s.bookings[s.confirmCancel];
       const us = s.confirmCancel.indexOf('_');
       const day = s.confirmCancel.slice(0, us), time = s.confirmCancel.slice(us + 1);
-      const who = (sl && sl.blocked) ? 'Créneau bloqué' : (sl && sl.name) ? sl.name : 'ce client';
+      const who = (sl && sl.blocked) ? 'Créneau bloqué' : (sl && sl.name) ? this.nameFor(s.confirmCancel, sl.name) : 'ce client';
       const nw = this.waitersFor(day).length;      // des gens attendent ce jour-là : on demande quoi faire du créneau
       // le fond porte data-act="confirmCancelNo" -> cliquer À CÔTÉ de la fenêtre la ferme.
       // (pas de stopPropagation sur la boîte : ça empêcherait les boutons d'être captés
@@ -3327,6 +3683,19 @@ const App = {
         <button class="ghost bpanel-cancel" data-act="closepanel">Annuler</button>
       </div>`;
     }
+    if (s.barberPanel === 'extra'){
+      return `<div class="bpanel">
+        <div class="res-lab">// Ouvrir un créneau en plus</div>
+        <p class="mut" style="font-size:12px;line-height:1.6;margin:0 0 8px">Il apparaît sur le site : tout le monde peut le réserver, ce jour-là seulement.</p>
+        <label class="blab" for="exDate">Jour</label><input class="bfield" id="exDate" type="date" data-act="exDate" value="${esc(s.exDate)}">
+        <label class="blab" for="exFrom">Heure de début</label><input class="bfield" id="exFrom" type="time" step="300" data-act="exFrom" value="${esc(s.exFrom)}">
+        <label class="blab" for="exTo">Jusqu’à <span class="mut">(facultatif, pour ouvrir plusieurs créneaux)</span></label><input class="bfield" id="exTo" type="time" step="300" data-act="exTo" value="${esc(s.exTo)}">
+        <div id="exInfo">${this.extraInfo()}</div>
+        <button class="submit" data-act="addExtra">${s.submitting ? 'Ouverture…' : 'Ouvrir à la réservation'}</button>
+        <div class="otp-links"><button class="lnk" data-act="opensettings">Changer mes horaires de toutes les semaines</button></div>
+        <button class="ghost bpanel-cancel" data-act="closepanel">Annuler</button>
+      </div>`;
+    }
     if (s.barberPanel === 'period'){
       return `<div class="bpanel">
         <div class="res-lab">// Bloquer une période (congés)</div>
@@ -3340,6 +3709,7 @@ const App = {
     }
     if (s.barberPanel === 'menu'){
       return `<div class="bplus-wrap">
+        <button class="bplus" data-act="panelextra">＋ Ouvrir un créneau en plus</button>
         <button class="bplus" data-act="panelbook">＋ Nouvelle réservation</button>
         <button class="bplus" data-act="panelperiod">＋ Bloquer une période</button>
         <button class="ghost bpanel-cancel" data-act="closepanel">Fermer</button>
@@ -3348,31 +3718,25 @@ const App = {
     return `<button class="bplus solo" data-act="panelmenu">＋ Gérer mes créneaux</button>`;
   },
 
-  render(){
-    document.getElementById('resCard').innerHTML = this.renderCard();
-    document.getElementById('myBookings').innerHTML = this.renderMyBookings();
-    const planning = document.getElementById('planning');
-    if (planning){
-      planning.classList.toggle('open', this.state.planningOpen);
-      document.getElementById('planningContent').innerHTML = this.state.planningOpen ? this.renderBarber() : '';
-    }
-    const modifs = document.getElementById('modifs');
-    if (modifs){
-      modifs.classList.toggle('open', this.state.modifsOpen);
-      document.getElementById('modifsContent').innerHTML = this.state.modifsOpen ? this.renderModifs() : '';
-    }
-    const histo = document.getElementById('historique');
-    if (histo){
-      histo.classList.toggle('open', this.state.historiqueOpen);
-      document.getElementById('historiqueContent').innerHTML = this.state.historiqueOpen ? this.renderHistorique() : '';
-    }
-    const myrdv = document.getElementById('myrdv');
-    if (myrdv){
-      myrdv.classList.toggle('open', this.state.myRdvOpen);
-      const back = document.getElementById('myrdvBack');
-      if (back) back.classList.toggle('open', this.state.myRdvOpen);
-      document.getElementById('myrdvContent').innerHTML = this.state.myRdvOpen ? this.renderMyRdv() : '';
-    }
+  render(quiet){
+    // quiet = rafraîchissement automatique : on ne réécrit pas une zone inchangée (défilement gardé)
+    // ni une zone où quelqu'un est en train d'écrire (le clavier du téléphone se fermait)
+    const put = (id, html) => {
+      const el = document.getElementById(id); if (!el) return;
+      const f = document.activeElement;
+      if (quiet && (el._html === html || (f && /^(INPUT|TEXTAREA)$/.test(f.tagName) && el.contains(f)))) return;
+      el._html = html; el.innerHTML = html;
+    };
+    const page = (id, on, html) => { const el = document.getElementById(id); if (!el) return; el.classList.toggle('open', on); put(id + 'Content', on ? html() : ''); };
+    const s = this.state;
+    put('resCard', this.renderCard());
+    put('myBookings', this.renderMyBookings());
+    page('planning', s.planningOpen, () => this.renderBarber());
+    page('modifs', s.modifsOpen, () => this.renderModifs());
+    page('historique', s.historiqueOpen, () => this.renderHistorique());
+    page('clients', s.clientsOpen, () => this.renderClients());
+    page('myrdv', s.myRdvOpen, () => this.renderMyRdv());
+    document.getElementById('myrdvBack').classList.toggle('open', s.myRdvOpen);
     this.refreshNav();   // met à jour l'onglet « Mes RDV » et sa pastille
   },
 };
@@ -3392,8 +3756,14 @@ function onResClick(e){
   else if (act === 'otpCancel') { App.set({ otpStep:false, otpCode:'', otpError:'', error:'', submitting:false }); if (!App.state.guest) App.acEdit(); }
   else if (act === 'reset')   App.reset();
   else if (act === 'ics')     App.addToCalendar();
-  else if (['acSendCode','acVerify','acSave','acEdit','acLogout','acDelete'].indexOf(act) >= 0) App[act]();
-  else if (act === 'acBack')  { try { localStorage.removeItem('bs_ac_wait'); } catch(e){} App.set({ acStep:'', acErr:'' }); }
+  else if (['acCreate','acLogin','acReset','acSendCode','acVerify','acSave','acEdit','acLogout','acDelete','instGo','addExtra'].indexOf(act) >= 0) { if (!App.state.acBusy) App[act](); }
+  else if (act === 'acBack')  { try { localStorage.removeItem('bs_ac_wait'); } catch(e){} App.set({ acStep: App.state.acStep === 'code' && App.state.acWhy === 'reset' ? 'reset' : '', acErr:'', acMayset:'', acKey:'' }); }
+  else if (act === 'acMode')  App.set({ acMode:t.dataset.m, acErr:'' });
+  else if (act === 'acSee')   App.set({ acSee:!App.state.acSee });
+  else if (act === 'acForgot') App.set({ acStep:'reset', acErr:'', acEmail: App.state.account ? App.state.account.email : App.state.acEmail });
+  else if (act === 'instOs')  App.set({ instOs:t.dataset.os });
+  else if (act === 'extradel') App.delExtra(t.dataset.key);
+  else if (act === 'panelextra') App.set({ barberPanel:'extra', barberError:'', exDate:App.state.barberDay, exFrom:'', exTo:'' });
   else if (act === 'acGuest') App.set({ guest:true, acStep:'', acErr:'' });
   else if (act === 'acUse')   App.set({ guest:false, error:'' });
   else if (act === 'waitopen')    App.set({ waitOpen:true, error:'' });
@@ -3473,6 +3843,8 @@ function onResInput(e){
   if (act === 'name')          App.state.name = t.value;
   else if (act === 'acCode')   App.state.acCode = t.value.replace(/\D/g, '').slice(0, 6);
   else if (['acEmail','acFirst','acLast','acPhone'].indexOf(act) >= 0) App.state[act] = t.value;
+  else if (act === 'acPass')   App.state.acPass = t.value;
+  else if (['exDate','exFrom','exTo'].indexOf(act) >= 0){ App.state[act] = t.value; App.state.barberError = ''; const x = document.getElementById('exInfo'); if (x) x.innerHTML = App.extraInfo(); }
   else if (act === 'phone')    App.state.phone = t.value;
   else if (act === 'email')    App.state.email = t.value;
   else if (act === 'barberPw') App.state.barberPw = t.value;
@@ -3499,8 +3871,8 @@ function onResKeydown(e){
   if (t && e.key === 'Enter') App.barberSubmit();
   const o = e.target.closest('[data-act="otpCode"]');
   if (o && e.key === 'Enter') App.verifyOtp();
-  const a = e.key === 'Enter' && e.target.closest('[data-act^="ac"]');
-  if (a) App[{ acEmail:'acSendCode', acCode:'acVerify' }[a.dataset.act] || 'acSave']();
+  const a = e.key === 'Enter' && e.target.closest('input[data-act^="ac"]'), form = a && a.closest('[data-acform]');
+  if (form) form.querySelector('.submit').click();
 }
 function onResChange(e){
   const pf = e.target.closest('[data-act="photofile"]');
@@ -3512,7 +3884,8 @@ function onResChange(e){
   else if (act === 'periodTo')   App.set({ periodTo: t.value });
   // certains navigateurs ne déclenchent que "change" lors du remplissage automatique
   else if (act === 'name')     App.state.name = t.value;
-  else if (['acEmail','acFirst','acLast','acPhone'].indexOf(act) >= 0) App.state[act] = t.value;
+  else if (['acEmail','acPass','acFirst','acLast','acPhone'].indexOf(act) >= 0) App.state[act] = t.value;
+  else if (['exDate','exFrom','exTo'].indexOf(act) >= 0){ App.state[act] = t.value; App.state.barberError = ''; const x = document.getElementById('exInfo'); if (x) x.innerHTML = App.extraInfo(); }
   else if (act === 'phone')    App.state.phone = t.value;
   else if (act === 'email')    App.state.email = t.value;
   else if (act === 'bkCustom') App.set({ bkCustom: t.value, bkSlot: null, barberError:'' });
@@ -3586,6 +3959,29 @@ document.getElementById('navHistorique').addEventListener('click', (e) => { e.pr
     else if (act === 'histrefresh') App.loadHistory();
   });
 })();
+
+/* page Clients */
+document.getElementById('navClients').addEventListener('click', (e) => { e.preventDefault(); App.openClients(); });
+(() => {
+  const el = document.getElementById('clients');
+  el.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-act]'); if (!t) return;
+    const act = t.dataset.act;
+    if (act === 'closeclients')  App.closeClients();
+    else if (act === 'clopen')   App.openClient(t.dataset.id);
+    else if (act === 'clback')   App.set({ clId:'', clMsg:'' });
+    else if (act === 'clfilter') App.set({ clF:t.dataset.f });
+    else if (act === 'clsave')   App.saveClientName();
+  });
+  el.addEventListener('input', (e) => {
+    if (e.target.dataset.act === 'clname') App.state.clName = e.target.value;
+    if (e.target.dataset.act === 'clq'){ App.state.clQ = e.target.value; document.getElementById('clList').innerHTML = App.clientRows(); }
+  });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset.act === 'clname') App.saveClientName(); });
+})();
+
+/* Android : Chrome propose l'installation en un geste, on la garde pour le bouton de la notice */
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); App._install = e; App.render(true); });
 
 /* délégation d'événements pour la page Modifications (CMS) */
 (() => {

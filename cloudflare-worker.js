@@ -110,13 +110,49 @@ export default {
       }
       if (url.pathname === '/content' && req.method === 'GET') {
         const c = await env.SUBS.get('content');
-        return reply({ content: c ? JSON.parse(c) : {} }, 200, cors);
+        return reply({ content: c ? JSON.parse(c) : {}, extra: await extraGet(env) }, 200, cors);
       }
       if (url.pathname === '/content' && req.method === 'POST') {
         const { pw, content } = await req.json();
         if (!(await isBarber(pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
         await env.SUBS.put('content', JSON.stringify(content || {}));
         return reply({ ok: true }, 200, cors);
+      }
+
+      /* ====== Créneaux ajoutés par Giovany hors de ses horaires habituels (ex. mardi à 19h30) ======
+         {pw, date, times:[…], off} : ajoute (ou retire si off) ces heures pour ce jour-là seulement.
+         Rangés à part des textes et horaires : enregistrer l'un ne peut pas effacer l'autre. */
+      if (url.pathname === '/extra' && req.method === 'POST') {
+        const b = await req.json();
+        if (!(await isBarber(b.pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
+        const date = String(b.date || ''), times = Array.isArray(b.times) ? b.times.map(String) : [];
+        if (!times.length || times.length > 30 || times.some(t => !SLOT_KEY.test(date + '_' + t))) return reply({ error: 'bad_request' }, 400, cors);
+        const map = await extraGet(env);
+        const rest = (map[date] || []).filter(t => times.indexOf(t) < 0);
+        map[date] = b.off ? rest : rest.concat(times).sort();
+        if (!map[date].length) delete map[date];
+        await env.SUBS.put('extra', JSON.stringify(map));
+        return reply({ ok: true, extra: map }, 200, cors);
+      }
+
+      /* ====== Fichier clients de Giovany ======
+         /clients : les comptes créés + les noms qu'il a choisis pour lui.
+         Les rendez-vous et les téléphones viennent de /contacts et /history. */
+      if (url.pathname === '/clients' && req.method === 'POST') {
+        const { pw } = await req.json();
+        if (!(await isBarber(pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
+        return reply({ ok: true, accounts: await acList(env), names: JSON.parse((await env.SUBS.get('cnames')) || '{}') }, 200, cors);
+      }
+      /* Nom interne {pw, id, name} : visible par Giovany seulement ; vide = on revient au nom donné par le client. */
+      if (url.pathname === '/clients/rename' && req.method === 'POST') {
+        const b = await req.json();
+        if (!(await isBarber(b.pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
+        const id = String(b.id || ''), name = String(b.name || '').trim().slice(0, 60);
+        if (!/^[tmn]:.{1,120}$/.test(id)) return reply({ error: 'bad_request' }, 400, cors);
+        const map = JSON.parse((await env.SUBS.get('cnames')) || '{}');
+        if (name) map[id] = name; else delete map[id];
+        await env.SUBS.put('cnames', JSON.stringify(map));
+        return reply({ ok: true, names: map }, 200, cors);
       }
 
       /* ====== Coordonnées privées du client (tél) — lisibles seulement par le barber ====== */
@@ -641,10 +677,15 @@ async function isBarber(auth, env) {
 }
 
 /* =====================================================================
-   COMPTES CLIENTS (sans mot de passe)
-   Le client tape son email, reçoit un code à 6 chiffres, et reste connecté un an.
-   - KV "ac:<id>" = {first, last, phone, email, at} ; id = empreinte de l'email.
+   COMPTES CLIENTS (email + mot de passe)
+   Création et mot de passe oublié : un code à 6 chiffres envoyé par email prouve l'adresse, puis le
+   mot de passe est enregistré. Ensuite email + mot de passe suffisent, et on reste connecté un an.
+   - KV "ac:<id>" = {first, last, phone, email, at, since} ; id = empreinte de l'email. Recopié dans
+     les métadonnées : un seul appel "list" donne tous les comptes à Giovany.
      Effacé après 3 ans sans visite, ou à la demande depuis le site.
+   - KV "ak:<id>" = empreinte du mot de passe. Le mot de passe ne quitte jamais le téléphone : le site
+     envoie une clé dérivée (PBKDF2, 310 000 tours), que l'on signe encore ici avec le secret du Worker.
+     Le calcul lourd est fait par le téléphone car le Worker gratuit est limité à 10 ms.
    - KV "ap:<id>" = appareils à notifier (3 max).
    - Le code n'est stocké nulle part : le site garde un « défi » signé que le serveur recalcule.
    ===================================================================== */
@@ -659,7 +700,35 @@ async function acFrom(env, token) {          // jeton -> id du compte ('' si inv
   return m && +m[1] > Date.now() && m[3] === await sign(env, 'acs', m[2] + '|' + m[1], 32) ? m[2] : '';
 }
 const acChallenge = (env, id, code, exp, nonce) => sign(env, 'acc', [id, code, exp, nonce].join('|'), 32);
-const acPut  = (env, id, a) => env.SUBS.put('ac:' + id, JSON.stringify(a), { expirationTtl: AC_TTL_S });
+const acPut  = (env, id, a) => env.SUBS.put('ac:' + id, JSON.stringify(a), { expirationTtl: AC_TTL_S, metadata: a });
+const acKey  = (k) => /^[0-9a-f]{64}$/.test(String(k || '')) ? String(k) : '';
+const acPass = (env, id, key) => sign(env, 'acp', id + '|' + key, 32);
+// droit de choisir un mot de passe : remis après un code correct, valable 15 min
+async function acMayset(env, id) { const t = Date.now() + 15 * 60e3; return t + '.' + await sign(env, 'acm', id + '|' + t, 24); }
+async function acMaysetOk(env, id, v) {
+  const m = /^(\d{13})\.([a-z0-9]{24})$/.exec(String(v || ''));
+  return !!m && +m[1] > Date.now() && m[2] === await sign(env, 'acm', id + '|' + m[1], 24);
+}
+async function acList(env) {                 // tous les comptes, pour Giovany
+  const out = [];
+  let cursor, reads = 0;
+  for (let page = 0; page < 10; page++) {
+    const r = await env.SUBS.list({ prefix: 'ac:', cursor });
+    for (const k of r.keys) {
+      // comptes créés avant le 30/12/2026 : pas encore de métadonnées
+      const a = k.metadata || (reads++ < 25 ? JSON.parse((await env.SUBS.get(k.name)) || 'null') : null);
+      if (a) out.push({ first: a.first, last: a.last, phone: a.phone, email: a.email, since: a.since || a.at || 0 });
+    }
+    if (r.list_complete !== false || !r.cursor) break;
+    cursor = r.cursor;
+  }
+  return out;
+}
+async function extraGet(env) {               // {"aaaa-mm-jj": ["19:30"]}, jours passés retirés
+  const map = JSON.parse((await env.SUBS.get('extra')) || '{}'), today = parisNow().date;
+  for (const d in map) if (d < today) delete map[d];
+  return map;
+}
 const acSubs = async (env, id) => JSON.parse((await env.SUBS.get('ap:' + id)) || '[]');
 const acSubsPut = (env, id, l) => l.length ? env.SUBS.put('ap:' + id, JSON.stringify(l.slice(0, 3)), { expirationTtl: AC_TTL_S }) : env.SUBS.delete('ap:' + id);
 function cleanSub(s) {                       // abonnement de notification valide, ou null
@@ -728,7 +797,7 @@ async function accountRoutes(path, req, env, cors) {
     const id = await acId(env, mail);
     if (await over('aci:' + ip, 10) || await over('ace:' + id, 5)) return reply({ error: 'too_many' }, 429, cors);
     const { code, nonce, exp } = newCode();
-    const r = await sendCodeMail(mail, code, 'pour te connecter', env);
+    const r = await sendCodeMail(mail, code, { reset: 'pour choisir ton mot de passe', new: 'pour créer ton compte' }[b.why] || 'pour te connecter', env);
     if (!r.ok) return reply({ error: 'mail_failed' }, 502, cors);
     return reply({ ok: true, challenge: [exp, nonce, await acChallenge(env, id, code, exp, nonce)].join('.') }, 200, cors);
   }
@@ -744,7 +813,21 @@ async function accountRoutes(path, req, env, cors) {
       await over('acv:' + ip, 20); await over('acf:' + m[2], 5);
       return reply({ error: 'bad_code' }, 400, cors);
     }
-    return reply({ ok: true, token: await acToken(env, id), account: JSON.parse((await env.SUBS.get('ac:' + id)) || 'null') }, 200, cors);
+    return reply({ ok: true, token: await acToken(env, id), mayset: await acMayset(env, id), account: JSON.parse((await env.SUBS.get('ac:' + id)) || 'null') }, 200, cors);
+  }
+  /* --- connexion {email, key} : même réponse que l'email soit inconnu ou le mot de passe faux --- */
+  if (path === '/account/login') {
+    const mail = acMail(b.email), key = acKey(b.key);
+    if (!mail || !key) return reply({ error: 'bad_request' }, 400, cors);
+    const id = await acId(env, mail);
+    if (await count('acl:' + ip) >= 20 || await count('acj:' + id) >= 10) return reply({ error: 'too_many' }, 429, cors);
+    const saved = await env.SUBS.get('ak:' + id);
+    const a = saved && saved === await acPass(env, id, key) ? JSON.parse((await env.SUBS.get('ac:' + id)) || 'null') : null;
+    if (!a) {
+      await over('acl:' + ip, 20); await over('acj:' + id, 10);
+      return reply({ error: 'bad_login' }, 401, cors);
+    }
+    return reply({ ok: true, token: await acToken(env, id), account: a }, 200, cors);
   }
 
   /* --- le reste demande d'être connecté --- */
@@ -753,7 +836,12 @@ async function accountRoutes(path, req, env, cors) {
   if (path === '/account/get') {
     const a = JSON.parse((await env.SUBS.get('ac:' + id)) || 'null');
     if (!a) return reply({ error: 'not found' }, 404, cors);
-    if (Date.now() - (a.at || 0) > 30 * 86400e3) { a.at = Date.now(); await acPut(env, id, a); }     // repousse l'effacement
+    if (Date.now() - (a.at || 0) > 30 * 86400e3) {     // repousse l'effacement
+      a.since = a.since || a.at; a.at = Date.now();
+      await acPut(env, id, a);
+      const k = await env.SUBS.get('ak:' + id);
+      if (k) await env.SUBS.put('ak:' + id, k, { expirationTtl: AC_TTL_S });
+    }
     return reply({ ok: true, account: a }, 200, cors);
   }
   if (path === '/account/save') {
@@ -761,8 +849,11 @@ async function accountRoutes(path, req, env, cors) {
     const first = String(b.first || '').trim().slice(0, 30), last = String(b.last || '').trim().slice(0, 40);
     if (!mail || await acId(env, mail) !== id || !tel || first.length < 2 || last.length < 1) return reply({ error: 'bad_request' }, 400, cors);
     if (await over('acw:' + id, 20)) return reply({ error: 'too_many' }, 429, cors);
-    const a = { first, last, phone: tel.replace(/^33/, '0'), email: mail, at: Date.now() };
+    if (b.key && (!acKey(b.key) || !(await acMaysetOk(env, id, b.mayset)))) return reply({ error: 'code_expired' }, 403, cors);
+    const old = JSON.parse((await env.SUBS.get('ac:' + id)) || 'null');
+    const a = { first, last, phone: tel.replace(/^33/, '0'), email: mail, at: Date.now(), since: (old && (old.since || old.at)) || Date.now() };
     await acPut(env, id, a);
+    if (b.key) await env.SUBS.put('ak:' + id, await acPass(env, id, b.key), { expirationTtl: AC_TTL_S });
     return reply({ ok: true, account: a }, 200, cors);
   }
   if (path === '/account/push') {            // {sub} active cet appareil ; {sub, off:true} le retire
@@ -776,6 +867,7 @@ async function accountRoutes(path, req, env, cors) {
   if (path === '/account/delete') {
     await env.SUBS.delete('ac:' + id);
     await env.SUBS.delete('ap:' + id);
+    await env.SUBS.delete('ak:' + id);
     return reply({ ok: true }, 200, cors);
   }
   return reply({ error: 'not found' }, 404, cors);
@@ -1059,13 +1151,15 @@ async function waitRoutes(path, req, env, ctx, cors) {
     return reply({ ok: true, list }, 200, cors);
   }
 
-  /* --- libération d'un créneau {key, tok, offer} : remplace la suppression directe dans Firebase --- */
+  /* --- libération d'un créneau {key, tok, offer} : remplace la suppression directe dans Firebase.
+     {open:true} (Giovany) = créneau tout neuf qu'il vient d'ajouter : proposé d'abord aux inscrits --- */
   if (path === '/wait/release') {
     const key = String(b.key || '');
     if (!SLOT_KEY.test(key)) return reply({ error: 'bad_key' }, 400, cors);
     const barber = await isBarber(b.pw, env);
     const { slot, etag } = await slotGet(env, key);
-    if (!slot) return reply({ ok: true, held: false }, 200, cors);
+    if (!slot && !(barber && b.open)) return reply({ ok: true, held: false }, 200, cors);
+    if (slot && b.open) return reply({ ok: true, held: !!slot.hold }, 200, cors);
     if (!barber && (slot.blocked || (slot.tok && slot.tok !== b.tok))) return reply({ error: 'unauthorized' }, 401, cors);
     if (b.offer === false || (!barber && await over('wf:', WAIT_FREE_PER_IP))) {
       return reply({ ok: await slotDelete(env, key, etag), held: false }, 200, cors);
@@ -1124,7 +1218,7 @@ async function waitRoutes(path, req, env, ctx, cors) {
       const safe = async (f) => { try { await f(); } catch (err) {} };
       await safe(() => saveContactKV(env, key, { phone, name: e.name, email: e.email }));
       await safe(() => waitRemove(env, e.date, e.id));
-      await safe(() => logHistoryKV(env, { type: 'created', source: 'waitlist', key, name: e.name, service: e.service, price: e.price }));
+      await safe(() => logHistoryKV(env, { type: 'created', source: 'waitlist', key, name: e.name, phone, service: e.service, price: e.price }));
       const site = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '') + '/';
       const q = encodeURIComponent;
       if (env.SENDER_EMAIL) await safe(() => sendBrevoEmail({
@@ -1162,7 +1256,7 @@ async function logHistoryKV(env, b) {
     at: Date.now(), type: b.type,
     source: ['barber', 'waitlist'].indexOf(b.source) >= 0 ? b.source : 'client',
     date: cur.date, time: cur.time,
-    name: String(b.name || '').slice(0, 60), service: String(b.service || '').slice(0, 60), price: String(b.price || '').slice(0, 20),
+    name: String(b.name || '').slice(0, 60), service: String(b.service || '').slice(0, 60), price: String(b.price || '').slice(0, 20), phone: normalizeFrPhone(b.phone),
     oldDate: old.date, oldTime: old.time,
   });
   await env.SUBS.put('history', JSON.stringify(arr.slice(-1000)));       // borne la taille du journal
