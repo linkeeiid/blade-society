@@ -10,13 +10,9 @@
      BREVO_API_KEY  (secret)  = clé API Brevo (xkeysib-...)
      SENDER_EMAIL   (texte)   = contact@bladesociety.fr  (expéditeur vérifié dans Brevo)
      SENDER_NAME    (texte)   = Blade Society
-   SMS client (via Brevo, PAYANT) — 2 SMS maximum par client :
-     SMS_SENDER     (texte)   = nom expéditeur SMS, 11 caractères max (ex: BladeScy)
-     -> sans cette variable, aucun SMS n'est envoyé et la réservation reste possible
-     1. code de vérification à la 1re réservation d'un numéro (POST /otp/send, plafonné)
-     2. rappel 24h avant le rendez-vous (Cron interne)
-     La confirmation du rendez-vous se fait UNIQUEMENT par email.
-   Rappels automatiques (Cron Trigger) : email ~4h avant + SMS ~24h avant
+   AUCUN SMS n'est envoyé (décision du 28-29/12/2026) : code de vérification, confirmation et
+     rappels partent par email. SMS_SENDER ne sert plus.
+   Rappels automatiques (Cron Trigger) : email la veille (~24h) + email ~4h avant
      FIREBASE_DB_URL (texte)  = https://blade-society-default-rtdb.europe-west1.firebasedatabase.app
      SITE_URL        (texte, optionnel) = https://bladesociety.fr
      + Cron Trigger (Settings -> Triggers -> Cron) : chaque minute, soit cinq étoiles
@@ -28,23 +24,13 @@
    Binding KV (Settings → Variables → KV Namespace Bindings) :
      Variable name = SUBS
 
-   VÉRIFICATION DU NUMÉRO PAR SMS (anti faux numéros / no-shows)
-   - POST /otp/send   {phone}        -> envoie un code à 6 chiffres
-                                        répond {skip:true} si le numéro est déjà vérifié (0 SMS)
-   - POST /otp/verify {phone, code}  -> valide le code et mémorise le numéro
-   Un numéro n'est vérifié qu'UNE FOIS : les réservations suivantes ne coûtent aucun SMS.
+   VÉRIFICATION PAR EMAIL (anti fausses réservations / no-shows)
+   - POST /otp/send   {phone, email, ac}               -> envoie un code à 6 chiffres par email
+                                                          {skip:true} si le numéro est déjà vérifié ou le client connecté
+   - POST /otp/verify {phone, email, code, challenge}  -> valide le code et mémorise le numéro
    ===================================================================== */
 
-/* --- réglages de la vérification par SMS --- */
-const OTP_TTL_S           = 600;            // durée de vie d'un code (10 min)
-const OTP_MAX_TRIES       = 5;              // essais de saisie avant invalidation
-const OTP_COOLDOWN_S      = 60;             // délai mini entre 2 envois au même numéro
-const OTP_MAX_PER_PHONE   = 3;              // codes max par numéro / heure
-const OTP_MAX_PER_IP      = 8;              // codes max par appareil (IP) / heure
-const OTP_MAX_PROBES_PER_IP = 30;           // requêtes max par appareil / heure (numéros déjà vérifiés inclus)
-const REMIND_MAX_PER_IP   = 5;              // rappels immédiats max par appareil / heure
-const LINK_TTL_S          = 14 * 24 * 3600; // durée de vie d'un lien court de gestion (14 jours)
-const OTP_VERIFIED_TTL_S  = 180 * 24 * 3600; // un numéro vérifié le reste 180 jours
+const OTP_VERIFIED_TTL_S  = 180 * 24 * 3600; // un client vérifié le reste 180 jours
 
 export default {
   async fetch(req, env, ctx) {
@@ -220,7 +206,7 @@ export default {
             sms_credits: smsCredits,
             firebase_db_url: !!env.FIREBASE_DB_URL,          // indispensable aux rappels (Cron + /reminder-now)
             last_sms_error: JSON.parse((await env.SUBS.get('smsErr')) || 'null'),
-            // RDV dont le rappel SMS est parti (l'historique Brevo, lui, a plusieurs heures de retard)
+            // RDV dont le rappel de la veille est parti (par email depuis le 29/12/2026)
             reminded_sms: Object.keys(JSON.parse((await env.SUBS.get('reminded24')) || '{}')).sort(),
             email_credits: emailCredits,
             plan,
@@ -269,8 +255,7 @@ export default {
          une fois SMS_SENDER activé, n'importe qui connaissant l'URL du Worker pouvait
          vider le crédit SMS de Giovany. Plus aucun appelant légitime depuis que la
          confirmation de rendez-vous se fait uniquement par email.
-         Les seuls envois de SMS restants sont le code de vérification (/otp/send,
-         plafonné) et le rappel 24h (Cron interne). */
+         Depuis le 29/12/2026, plus aucun SMS ne part. */
 
       /* ====== Résolution d'un lien court reçu par SMS (bladesociety.fr/?r=XXXXXXX) ======
          Rend au site les informations du rendez-vous pour ouvrir l'écran de gestion,
@@ -285,115 +270,12 @@ export default {
         return reply(JSON.parse(raw), 200, cors);
       }
 
-      /* ====== Rappel immédiat : rendez-vous pris à moins de 24h ======
-         Appelé par le site juste après une réservation. La fenêtre des 24h ne se
-         présentera jamais pour ces créneaux : le rappel part donc tout de suite.
-         Sûr par construction : le seul paramètre est la clé du rendez-vous.
-         Le numéro vient du KV (jamais de la requête), le texte est figé, le
-         rendez-vous doit exister dans Firebase et rester à moins de 24h, et le
-         dédoublonnage `reminded24` interdit plus d'un SMS par rendez-vous. */
-      if (url.pathname === '/reminder-now' && req.method === 'POST') {
-        const b = await req.json();
-        const key = String((b && b.key) || '');
-        if (!/^\d{4}-\d{2}-\d{2}_\d{2}:\d{2}$/.test(key)) return reply({ error: 'bad_key' }, 400, cors);
-        if (!env.SMS_SENDER || !env.FIREBASE_DB_URL) return reply({ ok: true, skipped: 'sms_off' }, 200, cors);
-        // plafond par appareil : les clés de rendez-vous sont publiques (Firebase en lecture)
-        // et /contact n'est pas authentifiée — sans ce garde-fou, on pourrait déclencher
-        // un SMS par réservation existante aux frais de Giovany.
-        // Un client légitime n'appelle cette route qu'une fois. En cas de blocage, le Cron prend le relais.
-        {
-          const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
-          const n = parseInt((await env.SUBS.get('rn:' + ip)) || '0', 10);
-          if (n >= REMIND_MAX_PER_IP) return reply({ ok: true, skipped: 'rate_limited' }, 200, cors);
-          await env.SUBS.put('rn:' + ip, String(n + 1), { expirationTtl: 3600 });
-        }
-        const reminded24 = JSON.parse((await env.SUBS.get('reminded24')) || '{}');
-        if (reminded24[key]) return reply({ ok: true, skipped: 'already_sent' }, 200, cors);
-        let slot = null;                                   // le rendez-vous doit exister pour de vrai
-        try {
-          const rs = await fetch(env.FIREBASE_DB_URL.replace(/\/$/, '') + '/slots/' + encodeURIComponent(key) + '.json');
-          slot = await rs.json();
-        } catch (e) { return reply({ error: 'lookup_failed' }, 502, cors); }
-        if (!slot || slot.blocked) return reply({ error: 'not_found' }, 404, cors);
-        const now = parisNow();
-        const mins = minutesUntil(key, now);
-        if (mins <= 0 || mins > 1430) return reply({ ok: true, skipped: 'not_urgent' }, 200, cors);
-        const contacts = JSON.parse((await env.SUBS.get('contacts')) || '{}');
-        const c = contacts[key];
-        if (!c || !c.phone) return reply({ ok: true, skipped: 'no_phone' }, 200, cors);
-        const us = key.indexOf('_');
-        const link = await shortManageLink(key, slot, c, env);
-        const r2 = await sendReminderSms(c.phone, key.slice(0, us), key.slice(us + 1), now.date, link, env);
-        if (r2.ok) { reminded24[key] = true; await env.SUBS.put('reminded24', JSON.stringify(reminded24)); }
-        return reply({ ok: r2.ok, sent: r2.ok, status: r2.status, detail: r2.detail }, 200, cors);
-      }
+      /* ====== Ancien rappel SMS immédiat (RDV à moins de 24h) : l'email de confirmation suffit ======
+         Route gardée pour les pages encore en cache. */
+      if (url.pathname === '/reminder-now' && req.method === 'POST') return reply({ ok: true, skipped: 'sms_off' }, 200, cors);
 
-      /* ====== Vérification du numéro par SMS : envoi du code ======
-         Ne consomme un SMS que pour un numéro jamais vérifié. */
-      if (url.pathname === '/otp/send' && req.method === 'POST') {
-        const b = await req.json();
-        const to = normalizeFrPhone(b && b.phone);
-        if (!to) return reply({ error: 'bad_phone' }, 400, cors);
-
-        // borne TOUTES les requêtes d'un appareil, y compris pour un numéro déjà vérifié :
-        // empêche de tester en masse quels numéros sont clients du salon
-        const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
-        const nProbe = parseInt((await env.SUBS.get('otpq:' + ip)) || '0', 10);
-        if (nProbe >= OTP_MAX_PROBES_PER_IP) return reply({ error: 'too_many' }, 429, cors);
-        await env.SUBS.put('otpq:' + ip, String(nProbe + 1), { expirationTtl: 3600 });
-
-        // numéro déjà vérifié -> aucun SMS, le client réserve directement
-        if (await env.SUBS.get('verified:' + to)) return reply({ ok: true, skip: true }, 200, cors);
-        if (!env.BREVO_API_KEY || !env.SMS_SENDER) return reply({ error: 'sms not configured' }, 503, cors);
-
-        // garde-fous anti-abus : protègent le crédit SMS de Giovany
-        const nowSec = Math.floor(Date.now() / 1000);
-        const prev = JSON.parse((await env.SUBS.get('otp:' + to)) || 'null');
-        if (prev && nowSec - prev.ts < OTP_COOLDOWN_S) {
-          return reply({ error: 'cooldown', retry_in: OTP_COOLDOWN_S - (nowSec - prev.ts) }, 429, cors);
-        }
-        const nPhone = parseInt((await env.SUBS.get('otprl:' + to)) || '0', 10);
-        if (nPhone >= OTP_MAX_PER_PHONE) return reply({ error: 'too_many' }, 429, cors);
-        const nIp = parseInt((await env.SUBS.get('otpip:' + ip)) || '0', 10);
-        if (nIp >= OTP_MAX_PER_IP) return reply({ error: 'too_many' }, 429, cors);
-
-        const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
-        // rappel du créneau en attente : le SMS se suffit à lui-même (on reste sur 1 seul SMS facturé)
-        const slotTxt = String((b && b.slot) || '').replace(/[^0-9A-Za-z\s:\/h.-]/g, '').slice(0, 40).trim();
-        const content = 'Blade Society\n'
-          + 'Votre code de confirmation : ' + code + '\n'
-          + (slotTxt ? 'RDV du ' + slotTxt + '\n' : '')
-          + 'Valable 10 minutes.';
-        const r = await sendBrevoSms(to, content, env);
-        if (!r.ok) { await noteSmsError(r, 'code de vérification', env); return reply({ error: 'sms_failed', status: r.status, detail: r.detail }, 502, cors); }
-        await env.SUBS.put('otp:' + to, JSON.stringify({ code, ts: nowSec, tries: 0 }), { expirationTtl: OTP_TTL_S });
-        await env.SUBS.put('otprl:' + to, String(nPhone + 1), { expirationTtl: 3600 });
-        await env.SUBS.put('otpip:' + ip, String(nIp + 1), { expirationTtl: 3600 });
-        return reply({ ok: true, sent: true }, 200, cors);
-      }
-
-      /* ====== Vérification du numéro par SMS : contrôle du code ====== */
-      if (url.pathname === '/otp/verify' && req.method === 'POST') {
-        const b = await req.json();
-        const to = normalizeFrPhone(b && b.phone);
-        const code = String((b && b.code) || '').replace(/\D/g, '');
-        if (!to || code.length !== 6) return reply({ error: 'bad_request' }, 400, cors);
-        const rec = JSON.parse((await env.SUBS.get('otp:' + to)) || 'null');
-        if (!rec) return reply({ error: 'expired' }, 400, cors);
-        if (rec.tries >= OTP_MAX_TRIES) {
-          await env.SUBS.delete('otp:' + to);
-          return reply({ error: 'too_many_tries' }, 429, cors);
-        }
-        if (rec.code !== code) {
-          rec.tries++;
-          const left = Math.max(0, nowLeft(rec.ts));
-          await env.SUBS.put('otp:' + to, JSON.stringify(rec), { expirationTtl: left });
-          return reply({ error: 'bad_code', tries_left: OTP_MAX_TRIES - rec.tries }, 400, cors);
-        }
-        await env.SUBS.delete('otp:' + to);
-        await env.SUBS.put('verified:' + to, '1', { expirationTtl: OTP_VERIFIED_TTL_S });
-        return reply({ ok: true, verified: true, proof: await makeProof(env, to) }, 200, cors);
-      }
+      /* ====== Vérification par email : envoi puis contrôle du code ====== */
+      if ((url.pathname === '/otp/send' || url.pathname === '/otp/verify') && req.method === 'POST') return await otpRoutes(url.pathname, req, env, cors);
       if (url.pathname === '/gallery/order' && req.method === 'POST') {
         const { pw, ids } = await req.json();
         if (pw !== env.BARBER_PW) return reply({ error: 'unauthorized' }, 401, cors);
@@ -434,88 +316,30 @@ function normalizeFrPhone(raw) {
   return s;
 }
 
-/* ---------- Envoi d'un SMS via Brevo (payant) ---------- */
-async function sendBrevoSms(phone, content, env) {
-  const to = normalizeFrPhone(phone);
-  if (!to || !env.BREVO_API_KEY || !env.SMS_SENDER) return { ok: false, status: 0 };
-  try {
-    const r = await fetch('https://api.brevo.com/v3/transactionalSMS/sms', {
-      method: 'POST',
-      headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json', 'accept': 'application/json' },
-      body: JSON.stringify({ sender: env.SMS_SENDER, recipient: to, content, type: 'transactional' }),
-    });
-    // en cas de refus, on garde la raison donnée par Brevo (sinon impossible de diagnostiquer)
-    const detail = r.ok ? '' : (await r.text().catch(() => '')).slice(0, 300);
-    return { ok: r.ok, status: r.status, detail };
-  } catch (e) { return { ok: false, status: 0, detail: String(e).slice(0, 200) }; }
-}
-/* Envoie le rappel complet (avec l'accès au salon) ; si Brevo le refuse, renvoie aussitôt
-   l'ancienne version courte (1 SMS, éprouvée) pour que le client soit quand même prévenu. */
-async function sendReminderSms(phone, date, time, todayIso, link, env) {
-  const r = await sendBrevoSms(phone, reminderSms(date, time, todayIso, link), env);
-  if (r.ok || r.status === 0) return r;
-  await noteSmsError(r, 'rappel complet', env);
-  const r2 = await sendBrevoSms(phone, reminderSmsShort(date, time, todayIso, link), env);
-  if (!r2.ok) await noteSmsError(r2, 'rappel court', env);
-  return r2;
-}
 /* Garde la dernière raison de refus de Brevo (lue par /health).
-   Au plus 1 écriture KV toutes les 30 min pour la même erreur : quota de 1 000 écritures/jour. */
-async function noteSmsError(r, what, env) {
+   Au plus 1 écriture KV par heure, quel que soit l'envoi concerné : le 26-29/12/2026, deux erreurs
+   qui alternaient toutes les 10 min ont épuisé le quota de 1 000 écritures/jour du compte. */
+let lastErrAt = 0;
+async function noteSendError(r, what, env) {
   try {
+    if (Date.now() - lastErrAt < 3600e3) return;
+    lastErrAt = Date.now();
     const prev = JSON.parse((await env.SUBS.get('smsErr')) || 'null');
-    if (prev && prev.detail === r.detail && prev.what === what && Date.now() - prev.at < 30 * 60e3) return;
+    if (prev && Date.now() - prev.at < 3600e3) return;
     await env.SUBS.put('smsErr', JSON.stringify({ at: Date.now(), when: new Date().toISOString(), what, status: r.status, detail: r.detail }));
   } catch (e) {}
 }
-// TTL restant d'un code de vérification (KV impose 60 s minimum)
-function nowLeft(ts) {
-  return Math.max(60, OTP_TTL_S - (Math.floor(Date.now() / 1000) - ts));
-}
-/* Lien court pour le SMS : bladesociety.fr/?r=XXXXXXX
-   Le lien de gestion complet fait ~96 caractères — il ferait exploser la taille du message.
-   Le code donne accès au rendez-vous (même principe que le lien reçu par email) et expire.
-   Le code est STABLE pour un rendez-vous (empreinte du créneau + jeton + téléphone) et n'est
-   écrit qu'une fois : si le SMS échoue, le Cron réessaie toutes les 10 min — avec un code
-   aléatoire, chaque essai faisait une écriture KV et épuisait le quota de 1 000/jour. */
-async function shortManageLink(key, slot, contact, env) {
-  try {
-    const seed = key + '|' + ((slot && slot.tok) || '') + '|' + ((contact && contact.phone) || '');
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(seed));
-    const code = b64uEnc(new Uint8Array(digest).slice(0, 6)).slice(0, 7);
-    if (!(await env.SUBS.get('lnk:' + code))) await env.SUBS.put('lnk:' + code, JSON.stringify({
-      key, tok: (slot && slot.tok) || '',
-      email: (contact && contact.email) || '', phone: (contact && contact.phone) || '',
-    }), { expirationTtl: LINK_TTL_S });
-    const site = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '');
-    return site.replace(/^https?:\/\//, '') + '/?r=' + code;   // sans le https:// : 8 caractères gagnés
-  } catch (e) { return ''; }
-}
-
-/* Texte du rappel client.
-   ATTENTION : pas d'emoji ni de « ô/ê/â/À » — ces caractères font basculer le SMS en
-   encodage Unicode (70 caractères par SMS au lieu de 160) et TRIPLENT la facture.
-   « é », « è » et « à » sont en revanche acceptés par l'encodage standard.
-   Avec l'accès au salon + le numéro de Giovany (demande du 06/11/2026), le message fait
-   ~240 caractères = 2 SMS facturés par rappel au lieu d'un. */
-function reminderSms(date, time, todayIso, link) {
-  const d = date.split('-');
-  const quand = (date === todayIso) ? "aujourd'hui" : 'demain';
-  return 'Blade Society\n\n'
-    + 'Rappel : votre rendez-vous est prévu ' + quand + ' ' + d[2] + '/' + d[1] + ' à ' + frTimeFR(time) + '.\n\n'
-    + (link ? 'Modifier ou annuler : ' + link : 'Modifier ou annuler : le lien est dans votre email.') + '\n\n'
-    + 'Accès : Interphone Blade Society, batiment A, étage 3, 2ème bureau à droite\n\n'   // « batiment » sans â (voir plus haut)
-    + 'A bientot !\n'
-    + '06 44 16 44 99';
-}
-// ancienne version (1 SMS) : repli si Brevo refuse la version complète
-function reminderSmsShort(date, time, todayIso, link) {
-  const d = date.split('-');
-  const quand = (date === todayIso) ? "aujourd'hui" : 'demain';
-  return 'Blade Society\n\n'
-    + 'Rappel : votre rendez-vous est prévu ' + quand + ' ' + d[2] + '/' + d[1] + ' à ' + frTimeFR(time) + '.\n\n'
-    + (link ? 'Modifier ou annuler : ' + link : 'Modifier ou annuler : le lien est dans votre email.') + '\n\n'
-    + 'A bientot !';
+/* Plafond par heure. Si le quota d'écritures KV est épuisé, on compte en mémoire : un client ne doit
+   jamais être bloqué parce qu'un compteur n'a pas pu être enregistré. */
+const hits = new Map();
+async function overLimit(env, k, max) {
+  const m = hits.get(k), mem = m && m.until > Date.now() ? m.n : 0;
+  const n = Math.max(mem, parseInt((await env.SUBS.get(k)) || '0', 10));
+  if (n >= max) return true;
+  if (hits.size > 5000) hits.clear();
+  hits.set(k, { n: n + 1, until: Date.now() + 3600e3 });
+  try { await env.SUBS.put(k, String(n + 1), { expirationTtl: 3600 }); } catch (e) {}
+  return false;
 }
 // minutes restantes avant un créneau "aaaa-mm-jj_hh:mm", vues de Paris
 function minutesUntil(key, now) {
@@ -597,7 +421,7 @@ function clientEmailHtml(b) {
         <tr><td style="padding:30px 30px 6px">
           <div style="display:inline-block;background:${(isMod || isReminder) ? '#fff4e6' : '#eef6ee'};color:${(isMod || isReminder) ? '#b26a00' : '#2e7d32'};font-size:13px;font-weight:700;padding:7px 14px;border-radius:20px">${isReminder ? '⏰ Rappel de rendez-vous' : isMod ? '✓ Rendez-vous modifié' : '✓ Rendez-vous confirmé'}</div>
           <p style="color:#1a1a1a;font-size:16px;margin:20px 0 4px">Bonjour ${name},</p>
-          <p style="color:#555;font-size:14px;line-height:1.5;margin:0 0 ${isMod ? '8' : '14'}px">${isReminder ? 'Petit rappel&nbsp;: votre rendez-vous est dans environ 4&nbsp;heures&nbsp;:' : isMod ? 'Votre rendez-vous a bien été déplacé. Voici votre nouveau créneau&nbsp;:' : 'Votre rendez-vous est bien enregistré. Voici le récapitulatif&nbsp;:'}</p>
+          <p style="color:#555;font-size:14px;line-height:1.5;margin:0 0 ${isMod ? '8' : '14'}px">${isReminder ? (b.day_before ? 'Petit rappel&nbsp;: votre rendez-vous est demain&nbsp;:' : 'Petit rappel&nbsp;: votre rendez-vous est dans environ 4&nbsp;heures&nbsp;:') : isMod ? 'Votre rendez-vous a bien été déplacé. Voici votre nouveau créneau&nbsp;:' : 'Votre rendez-vous est bien enregistré. Voici le récapitulatif&nbsp;:'}</p>
           ${isMod ? `<p style="color:#999;font-size:13px;line-height:1.5;margin:0 0 14px">Ancien créneau&nbsp;: <span style="text-decoration:line-through">${oldDate} · ${oldSlot}</span></p>` : ''}
         </td></tr>
         <tr><td style="padding:0 30px">
@@ -663,7 +487,7 @@ function clientEmailText(b) {
     return L.join('\n');
   }
   const isMod = b.old_date && b.old_slot;
-  L.push('Bonjour ' + name + ',', b.reminder ? 'Petit rappel : votre rendez-vous est dans environ 4 heures.' : isMod ? 'Votre rendez-vous a bien été modifié.' : 'Votre rendez-vous est confirmé.');
+  L.push('Bonjour ' + name + ',', b.reminder ? (b.day_before ? 'Petit rappel : votre rendez-vous est demain.' : 'Petit rappel : votre rendez-vous est dans environ 4 heures.') : isMod ? 'Votre rendez-vous a bien été modifié.' : 'Votre rendez-vous est confirmé.');
   if (isMod) L.push('Ancien créneau : ' + b.old_date + ' · ' + b.old_slot);
   if (service) L.push('Prestation : ' + service + (price ? ' (' + price + ')' : ''));
   if (date) L.push('Date : ' + date);
@@ -678,6 +502,7 @@ function clientEmailText(b) {
 
 /* ---------- Envoi Brevo (partagé : route /email + rappel planifié) ---------- */
 function emailSubject(b) {
+  if (b.reminder && b.day_before) return 'Rappel : votre rendez-vous demain à ' + b.slot + ' — Blade Society';
   if (b.reminder) return 'Rappel : votre rendez-vous dans 4h — Blade Society';
   if (b.cancelled) return 'Votre rendez-vous a été annulé — Blade Society';
   if (b.old_date && b.old_slot) return 'Votre rendez-vous a été modifié — Blade Society';
@@ -729,10 +554,11 @@ async function sendReminders(env) {
   } catch (e) { return; }
   const contacts   = JSON.parse((await env.SUBS.get('contacts'))   || '{}');
   const reminded   = JSON.parse((await env.SUBS.get('reminded'))   || '{}');  // email ~4h avant
-  const reminded24 = JSON.parse((await env.SUBS.get('reminded24')) || '{}');  // SMS   ~24h avant
+  const reminded24 = JSON.parse((await env.SUBS.get('reminded24')) || '{}');  // email ~24h avant
   const now = parisNow();
   const site = (env.SITE_URL || 'https://bladesociety.fr').replace(/\/$/, '') + '/';
   let changed = false, changed24 = false;
+  const mails = [];
   for (const key in slots) {
     const sl = slots[key];
     if (!sl || sl.blocked) continue;
@@ -747,28 +573,19 @@ async function sendReminders(env) {
     const c = contacts[key];
     if (!c) continue;
 
-    /* --- rappel EMAIL ~4h avant (le Cron passe toutes les 10 min) --- */
-    if (minsUntil >= 230 && minsUntil <= 250 && !reminded[key] && c.email && env.SENDER_EMAIL) {
-      const manageUrl = site + '?rdv=' + encodeURIComponent(key) + '&t=' + encodeURIComponent(sl.tok || '')
-        + '&e=' + encodeURIComponent(c.email) + '&p=' + encodeURIComponent(c.phone || '');
-      const b = {
-        to_email: c.email, to_name: c.name || sl.name || '',
-        service: sl.service || '', price: sl.price || '',
-        date: prettyDateFR(date), slot: frTimeFR(time),
-        reminder: true, manage_url: manageUrl,
-      };
-      try { await sendBrevoEmail(b, env); reminded[key] = true; changed = true; } catch (e) {}
-    }
-
-    /* --- rappel SMS ~24h avant ---
-       La condition n'est pas une fenêtre mais un plafond : tout rendez-vous à moins de 24h
-       et pas encore rappelé reçoit son SMS. Ça couvre le cas d'une réservation prise
-       à moins de 24h du créneau, pour laquelle la fenêtre des 24h ne se présentera jamais. */
-    if (minsUntil > 0 && minsUntil <= 1450 && !reminded24[key] && c.phone && env.SMS_SENDER) {
-      const link = await shortManageLink(key, sl, c, env);
-      const r = await sendReminderSms(c.phone, date, time, now.date, link, env);
-      if (r.ok) { reminded24[key] = true; changed24 = true; }
-    }
+    if (!c.email || !env.SENDER_EMAIL) continue;
+    // ~4h avant, et la veille (~24h). Un RDV pris à moins de 23h20 n'a que sa confirmation et le rappel des 4h.
+    const h4 = minsUntil >= 230 && minsUntil <= 250 && !reminded[key];
+    const h24 = minsUntil >= 1400 && minsUntil <= 1450 && !reminded24[key];
+    if (!h4 && !h24) continue;
+    if (h4) { reminded[key] = true; changed = true; } else { reminded24[key] = true; changed24 = true; }
+    mails.push({
+      to_email: c.email, to_name: c.name || sl.name || '',
+      service: sl.service || '', price: sl.price || '',
+      date: prettyDateFR(date), slot: frTimeFR(time), reminder: true, day_before: h24,
+      manage_url: site + '?rdv=' + encodeURIComponent(key) + '&t=' + encodeURIComponent(sl.tok || '')
+        + '&e=' + encodeURIComponent(c.email) + '&p=' + encodeURIComponent(c.phone || ''),
+    });
   }
   for (const k in reminded) {                              // purge des clés passées
     const d = k.slice(0, k.indexOf('_'));
@@ -778,8 +595,16 @@ async function sendReminders(env) {
     const d = k.slice(0, k.indexOf('_'));
     if (d && d < now.date) { delete reminded24[k]; changed24 = true; }
   }
+  // on note AVANT d'envoyer : si l'écriture échoue (quota), rien ne part et on réessaie au passage suivant,
+  // sinon le client recevrait le même rappel toutes les 10 min
   if (changed)   await env.SUBS.put('reminded',   JSON.stringify(reminded));
   if (changed24) await env.SUBS.put('reminded24', JSON.stringify(reminded24));
+  for (const b of mails) {
+    try {
+      const r = await sendBrevoEmail(b, env);
+      if (!r.ok) await noteSendError({ status: r.status, detail: (await r.text().catch(() => '')).slice(0, 300) }, 'email de rappel', env);
+    } catch (e) {}
+  }
 }
 
 /* =====================================================================
@@ -843,16 +668,57 @@ function cleanSub(s) {                       // abonnement de notification valid
     ? { endpoint: s.endpoint, keys: { p256dh: k.p256dh, auth: k.auth } } : null;
 }
 
+function newCode() {
+  const rnd = crypto.getRandomValues(new Uint32Array(3));
+  return { code: String(100000 + rnd[0] % 900000), nonce: rnd[1].toString(36) + rnd[2].toString(36), exp: Date.now() + AC_CODE_MIN * 60e3 };
+}
+async function sendCodeMail(mail, code, why, env) {
+  const r = await postBrevoEmail({ email: mail, name: '', subject: code + ' : ton code Blade Society',
+    html: mailShell(`<p style="color:#555;font-size:15px;line-height:1.5;margin:0 0 14px;text-align:center">Voici ton code ${why}&nbsp;:</p>
+          <p style="color:#1a1a1a;font-size:34px;letter-spacing:.2em;font-weight:700;margin:0 0 14px;text-align:center">${code}</p>
+          <p style="color:#777;font-size:13px;line-height:1.5;margin:0;text-align:center">Valable ${AC_CODE_MIN} minutes. Si tu n'as rien demandé, ignore cet email.</p>`),
+    text: 'Ton code Blade Society : ' + code + '\nValable ' + AC_CODE_MIN + " minutes. Si tu n'as rien demandé, ignore cet email." }, env);
+  if (!r.ok) await noteSendError({ status: r.status, detail: (await r.text().catch(() => '')).slice(0, 300) }, 'email du code', env);
+  return r;
+}
+
+/* Vérification avant une 1re réservation ou une inscription en liste d'attente : code par email.
+   Rien n'est stocké (défi signé), donc ça marche même quand le quota d'écritures KV est épuisé. */
+async function otpRoutes(path, req, env, cors) {
+  const b = await req.json(), to = normalizeFrPhone(b.phone), mail = acMail(b.email);
+  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  if (!to) return reply({ error: 'bad_phone' }, 400, cors);
+  const id = mail ? await acId(env, mail) : '';
+  const challenge = (code, exp, nonce) => sign(env, 'otpc', [id, to, code, exp, nonce].join('|'), 32);
+
+  if (path === '/otp/send') {
+    if (await overLimit(env, 'aci:' + ip, 10)) return reply({ error: 'too_many' }, 429, cors);
+    // connecté avec cet email : il vient déjà de prouver qu'il le reçoit
+    if (id && b.ac && await acFrom(env, b.ac) === id) return reply({ ok: true, skip: true, proof: await makeProof(env, to) }, 200, cors);
+    if (await env.SUBS.get('verified:' + to)) return reply({ ok: true, skip: true }, 200, cors);
+    // page encore en cache qui n'envoie pas l'email : elle laisse passer la réservation
+    if (!mail || !env.BREVO_API_KEY || !env.SENDER_EMAIL) return reply({ error: 'email_required' }, 503, cors);
+    if (await overLimit(env, 'ace:' + id, 5)) return reply({ error: 'too_many' }, 429, cors);
+    const { code, nonce, exp } = newCode();
+    const r = await sendCodeMail(mail, code, 'de confirmation', env);
+    if (!r.ok) return reply({ error: 'mail_failed' }, 502, cors);
+    return reply({ ok: true, sent: true, challenge: [exp, nonce, await challenge(code, exp, nonce)].join('.') }, 200, cors);
+  }
+  const code = String(b.code || '').replace(/\D/g, '');
+  const m = /^(\d{13})\.([a-z0-9]{2,14})\.([a-z0-9]{32})$/.exec(String(b.challenge || ''));
+  if (!mail || code.length !== 6 || !m) return reply({ error: 'bad_request' }, 400, cors);
+  if (+m[1] < Date.now()) return reply({ error: 'expired' }, 400, cors);
+  if (await overLimit(env, 'acf:' + m[2], 5)) return reply({ error: 'too_many_tries' }, 429, cors);
+  if (m[3] !== await challenge(code, m[1], m[2])) return reply({ error: 'bad_code' }, 400, cors);
+  try { await env.SUBS.put('verified:' + to, '1', { expirationTtl: OTP_VERIFIED_TTL_S }); } catch (e) {}   // la preuve signée suffit
+  return reply({ ok: true, verified: true, proof: await makeProof(env, to) }, 200, cors);
+}
+
 async function accountRoutes(path, req, env, cors) {
   const b = await req.json();
   const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
   const count = async (k) => parseInt((await env.SUBS.get(k)) || '0', 10);
-  const over = async (k, max) => {
-    const n = await count(k);
-    if (n >= max) return true;
-    await env.SUBS.put(k, String(n + 1), { expirationTtl: 3600 });
-    return false;
-  };
+  const over = (k, max) => overLimit(env, k, max);
 
   /* --- envoi du code {email} --- */
   if (path === '/account/code') {
@@ -861,13 +727,8 @@ async function accountRoutes(path, req, env, cors) {
     if (!env.BREVO_API_KEY || !env.SENDER_EMAIL) return reply({ error: 'not configured' }, 503, cors);
     const id = await acId(env, mail);
     if (await over('aci:' + ip, 10) || await over('ace:' + id, 5)) return reply({ error: 'too_many' }, 429, cors);
-    const rnd = crypto.getRandomValues(new Uint32Array(3));
-    const code = String(100000 + rnd[0] % 900000), nonce = rnd[1].toString(36) + rnd[2].toString(36), exp = Date.now() + AC_CODE_MIN * 60e3;
-    const r = await postBrevoEmail({ email: mail, name: '', subject: code + ' : ton code Blade Society',
-      html: mailShell(`<p style="color:#555;font-size:15px;line-height:1.5;margin:0 0 14px;text-align:center">Voici ton code pour te connecter&nbsp;:</p>
-          <p style="color:#1a1a1a;font-size:34px;letter-spacing:.2em;font-weight:700;margin:0 0 14px;text-align:center">${code}</p>
-          <p style="color:#777;font-size:13px;line-height:1.5;margin:0;text-align:center">Valable ${AC_CODE_MIN} minutes. Si tu n'as rien demandé, ignore cet email.</p>`),
-      text: 'Ton code Blade Society : ' + code + '\nValable ' + AC_CODE_MIN + " minutes. Si tu n'as rien demandé, ignore cet email." }, env);
+    const { code, nonce, exp } = newCode();
+    const r = await sendCodeMail(mail, code, 'pour te connecter', env);
     if (!r.ok) return reply({ error: 'mail_failed' }, 502, cors);
     return reply({ ok: true, challenge: [exp, nonce, await acChallenge(env, id, code, exp, nonce)].join('.') }, 200, cors);
   }
@@ -1059,7 +920,7 @@ async function waitNotify(env, e, date, time, todayIso) {
       const r = await postBrevoEmail({ email: e.email, name: e.name, subject: titre + ' (' + jour + ')', html: waitEmailHtml(e, jour, heure, url),
         text: ['BLADE SOCIETY', '', 'Salut' + (e.first ? ' ' + e.first : '') + ',', "Une place s'est libérée " + jour + ' à ' + heure + '. Est-ce que tu la veux ?',
           'Premier arrivé, premier servi.', '', 'Prendre la place : ' + url].join('\n') }, env);
-      if (!r.ok) await noteSmsError({ status: r.status, detail: (await r.text().catch(() => '')).slice(0, 300) }, "email liste d'attente", env);
+      if (!r.ok) await noteSendError({ status: r.status, detail: (await r.text().catch(() => '')).slice(0, 300) }, "email liste d'attente", env);
       return r.ok;
     } catch (err) { return false; }
   };
@@ -1163,12 +1024,7 @@ function isPushEndpoint(u) {
 async function waitRoutes(path, req, env, ctx, cors) {
   const b = await req.json();
   const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
-  const over = async (prefix, max) => {
-    const n = parseInt((await env.SUBS.get(prefix + ip)) || '0', 10);
-    if (n >= max) return true;
-    await env.SUBS.put(prefix + ip, String(n + 1), { expirationTtl: 3600 });
-    return false;
-  };
+  const over = (prefix, max) => overLimit(env, prefix + ip, max);
 
   /* --- inscription {date, name, phone, email, serviceNo, service, price, part, proof, first, ac} --- */
   if (path === '/wait/join') {
@@ -1284,7 +1140,7 @@ async function waitRoutes(path, req, env, ctx, cors) {
   return reply({ error: 'not found' }, 404, cors);
 }
 
-/* Preuve de vérification remise au site après un code SMS correct (valable 15 min) :
+/* Preuve de vérification remise au site après un code correct (valable 15 min) :
    évite de relire dans le KV un numéro qui vient tout juste d'y être écrit. */
 async function makeProof(env, tel) { const t = Date.now() + 15 * 60e3; return t + '.' + await sign(env, 'proof', tel + '|' + t, 24); }
 async function proofOk(env, tel, proof) {

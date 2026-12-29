@@ -373,7 +373,7 @@
   .inputs{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0;border-left:var(--bw) solid var(--line);border-top:var(--bw) solid var(--line);margin-bottom:16px}
   .inputs input{background:var(--panel2);border:none;border-right:var(--bw) solid var(--line);border-bottom:var(--bw) solid var(--line);color:var(--ink);padding:16px;font-family:'Space Mono',monospace;font-size:13px;outline:none}
   .err{font-family:'Space Mono',monospace;font-size:12px;color:#e0846f;margin-bottom:14px}
-  /* ---- vérification du numéro par SMS ---- */
+  /* ---- vérification par email ---- */
   .otp-help{font-family:'Space Mono',monospace;font-size:12.5px;color:var(--faint);line-height:1.7;margin:-8px 0 18px}
   .otp-help b{color:var(--ink)}
   .inputs input.otp-input{text-align:center;font-size:26px;letter-spacing:0.5em;text-indent:0.5em;padding:20px 16px}
@@ -1345,7 +1345,7 @@ const App = {
     selectedDate:'', selectedSlot:null, selectedService:null,
     viewY:0, viewM:0,
     name:'', phone:'', email:'', error:'', submitting:false,
-    otpStep:false, otpCode:'', otpError:'', otpTel:'', otpSentAt:0,
+    otpStep:false, otpCode:'', otpError:'', otpTel:'', otpMail:'', otpChallenge:'', otpSentAt:0,
     bookings:{}, confirmed:null, myBookings:[], manage:null, reschedule:null, myRdvOpen:false,
     editKey:null, editDate:'', editTime:'', confirmCancel:null,
     barberOpen:false, barberPw:'', barberAuthed:false, barberError:'', barberDay:'', pushOn:false,
@@ -1521,14 +1521,7 @@ const App = {
 
   /* Pas de SMS de confirmation : la confirmation du rendez-vous se fait UNIQUEMENT par email
      (il contient les accès au salon, le numéro de Giovany et le lien annuler/déplacer).
-     Le client ne reçoit donc que 2 SMS au maximum :
-       - le code de vérification, à sa toute première réservation seulement
-       - le rappel, 24h avant le rendez-vous (envoyé par le Cron du Worker) */
-  smsDate(iso){
-    const p = String(iso).split('-');
-    return p.length === 3 ? p[2] + '/' + p[1] : String(iso);
-  },
-
+     Aucun SMS : code de vérification et rappels partent aussi par email. */
   /* ---------------- réservation ---------------- */
   // valeur réellement affichée dans le champ : fiable même quand le navigateur a rempli
   // le champ automatiquement (remplissage auto) sans déclencher d'évènement "input"
@@ -1555,15 +1548,15 @@ const App = {
     let rlt = []; try { rlt = JSON.parse(localStorage.getItem('bs_bk_times') || '[]'); } catch(e){}
     rlt = rlt.filter(t => now - t < RL_WINDOW_MIN * 60000);
     if (rlt.length >= RL_MAX){ this.set({ error:'Trop de réservations depuis cet appareil. Réessayez dans un moment.' }); return; }
-    // le numéro doit être vérifié par SMS (une seule fois par numéro)
+    // un code par email est demandé une seule fois par client
     this.state.otpFor = 'book';
     if (!this.isPhoneVerified(tel)){ await this.sendOtp(tel); return; }
     await this.doBook(svc, name, phone, tel, email, rlt, now);
   },
 
-  /* ---------------- vérification du numéro par SMS ----------------
+  /* ---------------- vérification par email ----------------
      Un code n'est demandé qu'à la première réservation d'un numéro.
-     Si le service SMS est indisponible, on laisse passer la réservation :
+     Si l'envoi d'email est indisponible, on laisse passer la réservation :
      mieux vaut un RDV non vérifié qu'un salon qui ne peut plus rien encaisser. */
   isPhoneVerified(tel){
     try { return localStorage.getItem('bs_verif_' + tel) === '1'; } catch(e){ return false; }
@@ -1576,26 +1569,22 @@ const App = {
     this.set({ submitting:true, error:'', otpError:'' });
     let r = null, data = {};
     try {
-      // on joint le créneau en attente : il apparaît dans le SMS du code
       const s = this.state;
-      const when = (s.otpFor === 'book' && s.selectedDate && s.selectedSlot)
-        ? this.smsDate(s.selectedDate) + ' a ' + frTime(s.selectedSlot) : '';
       r = await fetch(CFG.PUSH_ENDPOINT.replace(/\/$/, '') + '/otp/send', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ phone: tel, slot: when }),
+        body: JSON.stringify({ phone: tel, email: s.email.trim(), ac: s.account && !s.guest ? s.account.token : '' }),
       });
       data = await r.json();
     } catch(e){ return this.otpBypass(tel); }
-    if (data && data.skip){ this.markPhoneVerified(tel); return this.otpBypass(tel); }
+    if (data && data.skip){ if (data.proof) this.state.waitProof = data.proof; this.markPhoneVerified(tel); return this.otpBypass(tel); }
     if (r.status === 429){
-      const wait = data && data.retry_in ? ' Réessayez dans ' + data.retry_in + ' s.' : '';
-      this.set({ submitting:false, error:'Trop de demandes de code pour ce numéro.' + wait });
+      this.set({ submitting:false, error:'Trop de codes demandés. Réessayez dans une heure.' });
       return;
     }
-    if (!r.ok || !data.sent) return this.otpBypass(tel);   // service SMS indisponible -> on n'bloque pas
-    this.set({ submitting:false, otpStep:true, otpTel:tel, otpCode:'', otpError:'', otpSentAt:Date.now() });
+    if (!r.ok || !data.sent) return this.otpBypass(tel);   // email indisponible -> on n'bloque pas
+    this.set({ submitting:false, otpStep:true, otpTel:tel, otpMail:this.state.email.trim(), otpChallenge:data.challenge || '', otpCode:'', otpError:'', otpSentAt:Date.now() });
   },
-  // le SMS n'a pas pu partir (service non configuré / panne) : on réserve quand même
+  // l'email n'a pas pu partir (service non configuré / panne) : on réserve quand même
   async otpBypass(tel){
     const s = this.state;
     if (s.otpFor === 'wait') return this.joinWait(tel);
@@ -1609,20 +1598,19 @@ const App = {
   async verifyOtp(){
     const s = this.state;
     const code = String(s.otpCode || '').replace(/\D/g, '');
-    if (code.length !== 6){ this.set({ otpError:'Entrez les 6 chiffres reçus par SMS.' }); return; }
+    if (code.length !== 6){ this.set({ otpError:'Entrez les 6 chiffres reçus par email.' }); return; }
     this.set({ submitting:true, otpError:'' });
     let r = null, data = {};
     try {
       r = await fetch(CFG.PUSH_ENDPOINT.replace(/\/$/, '') + '/otp/verify', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ phone: s.otpTel, code }),
+        body: JSON.stringify({ phone: s.otpTel, email: s.otpMail, code, challenge: s.otpChallenge }),
       });
       data = await r.json();
     } catch(e){ this.set({ submitting:false, otpError:'Connexion impossible. Réessayez.' }); return; }
     if (!r.ok || !data.ok){
       const msg = (data && data.error === 'expired')        ? 'Ce code a expiré. Demandez-en un nouveau.'
                 : (data && data.error === 'too_many_tries') ? 'Trop d’essais. Demandez un nouveau code.'
-                : (data && typeof data.tries_left === 'number') ? 'Code incorrect — il vous reste ' + data.tries_left + ' essai(s).'
                 : 'Code incorrect.';
       this.set({ submitting:false, otpError:msg });
       return;
@@ -1997,7 +1985,7 @@ const App = {
     if (!r.ok){
       this.set({ submitting:false, error: r.status === 429 ? 'Trop d’inscriptions depuis cet appareil. Réessayez dans une heure.'
         : r.error === 'full' ? 'La liste d’attente de ce jour est complète.'
-        : r.status === 403 ? 'Votre numéro n’a pas pu être vérifié par SMS. Réessayez dans un moment.'
+        : r.status === 403 ? 'Le code n’a pas pu être envoyé par email. Vérifiez votre adresse et réessayez.'
         : 'Inscription impossible pour le moment. Réessayez.' });
       return;
     }
@@ -2042,17 +2030,17 @@ const App = {
     const err = s.error ? `<div class="err">! ${esc(s.error)}</div>` : '';
     let body;
     if (s.otpStep) body = `<div class="coord">
-        <div class="res-lab">// Vérification de votre numéro</div>
-        <p class="otp-help" style="margin-top:0">Nous venons d'envoyer un code à 6 chiffres au <b>${esc(s.phone)}</b>.<br>Saisissez-le pour rejoindre la liste d'attente.</p>
+        <div class="res-lab">// Vérification de votre email</div>
+        <p class="otp-help" style="margin-top:0">Nous venons d'envoyer un code à 6 chiffres à <b>${esc(s.otpMail)}</b>. Regardez aussi dans les indésirables.<br>Saisissez-le pour rejoindre la liste d'attente.</p>
         <div class="inputs">
           <input class="otp-input" data-act="otpCode" value="${esc(s.otpCode)}" placeholder="• • • • • •"
-                 inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Code reçu par SMS">
+                 inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-label="Code reçu par email">
         </div>
         ${s.otpError ? `<div class="err">! ${esc(s.otpError)}</div>` : ''}
         <button class="submit" data-act="verifyOtp">${s.submitting ? 'Vérification…' : 'Valider le code'}</button>
         <div class="otp-links">
           <button class="lnk" data-act="resendOtp">Je n'ai rien reçu</button>
-          <button class="lnk" data-act="otpCancel">Changer de numéro</button>
+          <button class="lnk" data-act="otpCancel">Changer d’email</button>
         </div>
       </div>`;
     else if (on) body = `<div class="wait-box">
@@ -3087,12 +3075,12 @@ const App = {
 
     let coordHtml = '';
     if (s.otpStep){
-      /* --- vérification du numéro : saisie du code reçu par SMS --- */
+      /* --- vérification du numéro : saisie du code reçu par email --- */
       const summary = [selectedDateLabel, frTime(s.selectedSlot), svc ? svc.name : null].filter(Boolean).join(' · ');
       coordHtml = `<div class="coord">
-        <div class="res-lab">// Vérification de votre numéro</div>
+        <div class="res-lab">// Vérification de votre email</div>
         <div class="coord-sum">${esc(summary)}</div>
-        <p class="otp-help">Nous venons d'envoyer un code à 6 chiffres au <b>${esc(s.phone)}</b>.<br>Saisissez-le pour confirmer votre rendez-vous.</p>
+        <p class="otp-help">Nous venons d'envoyer un code à 6 chiffres à <b>${esc(s.otpMail)}</b>. Regardez aussi dans les indésirables.<br>Saisissez-le pour confirmer votre rendez-vous.</p>
         <div class="inputs">
           <input class="otp-input" data-act="otpCode" value="${esc(s.otpCode)}" placeholder="• • • • • •"
                  inputmode="numeric" autocomplete="one-time-code" maxlength="6">
@@ -3101,7 +3089,7 @@ const App = {
         <button class="submit" data-act="verifyOtp">${s.submitting?'Vérification…':'Valider le code'}</button>
         <div class="otp-links">
           <button class="lnk" data-act="resendOtp">Je n'ai rien reçu</button>
-          <button class="lnk" data-act="otpCancel">Changer de numéro</button>
+          <button class="lnk" data-act="otpCancel">Changer d’email</button>
         </div>
       </div>`;
     } else if (s.selectedSlot){
