@@ -554,12 +554,13 @@ function emailSubject(b) {
 const sendBrevoEmail = (b, env) => postBrevoEmail({
   email: b.to_email, name: b.to_name, subject: emailSubject(b), html: clientEmailHtml(b), text: clientEmailText(b) }, env);
 async function postBrevoEmail(m, env) {
+  const name = String(m.name || '').trim();     // Brevo refuse un nom vide (400 « name is missing in to ») : sans nom, on ne l'envoie pas
   return fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json', 'accept': 'application/json' },
     body: JSON.stringify({
       sender: { name: env.SENDER_NAME || 'Blade Society', email: env.SENDER_EMAIL },
-      to: [{ email: m.email, name: m.name || '' }],
+      to: [name ? { email: m.email, name } : { email: m.email }],
       subject: m.subject,
       htmlContent: m.html,
       textContent: m.text,
