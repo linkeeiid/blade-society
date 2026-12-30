@@ -173,16 +173,56 @@
     #navMyRdv .nav-ico{display:inline}
     .nav-badge{margin-left:5px}
   }
+  /* onglet compte, tout à droite : « Créer mon compte / Connexion », ou le prénom du client connecté */
+  .navlinks{margin-left:auto}
+  .navlinks a{white-space:nowrap}
+  #navAccount{flex:0 0 auto;display:flex;align-items:center;gap:11px;padding:0 clamp(16px,1.7vw,26px);background:none;border:none;border-left:var(--bw) solid var(--line);
+    color:var(--ink);font-family:'Space Mono',monospace;font-size:11px;letter-spacing:0.06em;line-height:1.5;text-transform:uppercase;text-align:left;white-space:nowrap;cursor:pointer;transition:background .3s}
+  #navAccount:hover{background:var(--panel2)}
+  #navAccount:focus-visible{outline:2px solid var(--ink);outline-offset:-4px}
+  #navAccount svg{width:20px;height:20px;flex:0 0 auto}
+  #navAccount .na-sub{display:block;color:var(--mut)}
+  #navAccount .na-sm{display:none}
+  #navAccount .na-name{display:block;max-width:130px;overflow:hidden;text-overflow:ellipsis}
+  @media(max-width:1000px){
+    #navAccount{flex-direction:column;justify-content:center;gap:3px;min-width:60px;padding:0 8px;font-size:10px;letter-spacing:0;line-height:1.3}
+    #navAccount .na-lg{display:none}
+    #navAccount .na-sm{display:block;max-width:64px;overflow:hidden;text-overflow:ellipsis}
+    .navlinks a{padding:0 13px}
+  }
+  @media(max-width:560px){
+    .brand{gap:7px;padding:0 10px}
+    .brand img{width:42px;height:42px}
+    .brand span{font-size:13px;line-height:1.1;width:min-content}
+    .navlinks a.cta{padding:18px 11px;letter-spacing:0.04em}
+    #navAccount{min-width:54px;padding:0 6px}
+    #navAccount .na-sm{max-width:54px}
+    #navMyRdv{padding:0 9px}
+  }
+  @media(max-width:350px){
+    .brand{padding:0 6px}
+    .brand span{display:none}
+    .navlinks a.cta{padding:18px 7px;font-size:10px;letter-spacing:0}
+  }
 
   /* Giovany connecté, sur téléphone : ses onglets passent sur une 2e ligne, tous visibles */
   @media(max-width:1000px){
     nav.barber{flex-wrap:wrap}
     nav.barber .brand{padding-top:4px;padding-bottom:4px}
-    nav.barber .navlinks{width:100%;border-top:var(--bw) solid var(--line)}
+    nav.barber #navAccount{margin-left:auto}
+    nav.barber .navlinks{order:3;width:100%;border-top:var(--bw) solid var(--line)}
     nav.barber .navlinks a{flex:1 1 auto;justify-content:center;min-height:44px;padding:0 6px;font-size:10.5px;letter-spacing:0.02em}
     nav.barber .navlinks a:first-of-type,nav.barber .navlinks a.cta{border-left:none}
     nav.barber .navlinks a.cta,nav.barber .navlinks a.hide-sm{display:none}
     nav.barber ~ header .hero-meta{margin-top:112px}
+    nav.barber #navMyRdv{padding:0 5px}
+  }
+  @media(max-width:380px){nav.barber .navlinks a{padding:0 3px;font-size:10px;letter-spacing:0}}
+  @media(max-width:350px){nav.barber #navMyRdv{display:none!important}}   /* toujours accessible par l'onglet compte */
+  /* ordinateur moyen : ses onglets de gestion passent avant les liens de présentation */
+  @media(min-width:1001px) and (max-width:1500px){
+    nav.barber .navlinks a.hide-sm{display:none}
+    nav.barber .navlinks a{padding-left:13px;padding-right:13px}
   }
 
   /* ---- Historique (barber) ---- */
@@ -742,6 +782,7 @@
     <a id="navModifs" class="navbarber" href="#" style="display:none">Modifications</a>
     <a class="cta" href="#reserver">Réserver →</a>
   </div>
+  <button id="navAccount" type="button" aria-controls="myrdv" aria-label="Créer mon compte ou me connecter"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></svg><span id="navAccTxt"><span class="na-lg">Créer mon compte<span class="na-sub">Connexion</span></span><span class="na-sm">Compte</span></span></button>
 </nav>
 
 <!-- ============================ HERO ============================ -->
@@ -1423,7 +1464,7 @@ const App = {
     viewY:0, viewM:0,
     name:'', phone:'', email:'', error:'', submitting:false,
     otpStep:false, otpCode:'', otpError:'', otpTel:'', otpMail:'', otpChallenge:'', otpSentAt:0,
-    bookings:{}, confirmed:null, myBookings:[], manage:null, reschedule:null, myRdvOpen:false,
+    bookings:{}, confirmed:null, myBookings:[], manage:null, reschedule:null, myRdvOpen:false, drawerView:'rdv',
     editKey:null, editDate:'', editTime:'', confirmCancel:null,
     barberOpen:false, barberPw:'', barberAuthed:false, barberError:'', barberDay:'', pushOn:false,
     barberCalY:0, barberCalM:0,
@@ -1879,7 +1920,7 @@ const App = {
       const p = JSON.parse(localStorage.getItem('bs_ac_wait') || 'null');
       if (p && Date.now() - p.at < 600000){
         Object.assign(s, { acEmail:p.email, acChallenge:p.challenge, acWhy:p.why || 'reset', acFirst:p.first || '', acLast:p.last || '', acPhone:p.phone || '', acKey:p.key || '', acStep:'code' });
-        this.openMyRdv();
+        this.openMyRdv('compte');
       } else if (p) localStorage.removeItem('bs_ac_wait');
     } catch(e){}
     if (!s.account) return;
@@ -2075,7 +2116,7 @@ const App = {
         <div class="otp-links">${back}</div>`);
     const isNew = s.acMode === 'new';
     return box(`<div class="ac-tabs"><button class="${isNew ? 'on' : ''}" data-act="acMode" data-m="new" aria-pressed="${isNew}">Créer un compte</button><button class="${isNew ? '' : 'on'}" data-act="acMode" data-m="login" aria-pressed="${!isNew}">J’ai un compte</button></div>`
-      + (isNew ? `<div class="inputs">${who}${mail}${pass('MOT DE PASSE (8 MINIMUM)', 'new-password')}</div>${err}
+      + (isNew ? `<div class="inputs">${who}${mail}${pass('MOT DE PASSE (8 MIN.)', 'new-password')}</div>${err}
         <button class="submit" data-act="acCreate">${s.acBusy ? 'Un instant…' : 'Créer mon compte'}</button>`
       : `<div class="inputs">${mail}${pass('MOT DE PASSE', 'current-password')}</div>${err}
         <button class="submit" data-act="acLogin">${s.acBusy ? 'Connexion…' : 'Me connecter'}</button>
@@ -2136,7 +2177,7 @@ const App = {
   renderAccount(){
     const s = this.state, a = s.account;
     if (!CFG.PUSH_ENDPOINT) return '';
-    return `<div class="myr-sec">// Mon compte</div><div class="ac-box">${!a || s.acStep ? this.acHtml() + (!a && s.acMode === 'new' && !s.acStep ? this.installHtml() : '') : `
+    return `${s.drawerView === 'compte' ? '' : '<div class="myr-sec">// Mon compte</div>'}<div class="ac-box">${!a || s.acStep ? this.acHtml() + (!a && s.acMode === 'new' && !s.acStep ? this.installHtml() : '') : `
       ${s.acFresh ? '<p><b>Votre compte est créé.</b></p>' : ''}
       <div class="ac-id"><b>${esc(a.first)} ${esc(a.last)}</b><br>${esc(a.phone)}<br>${esc(a.email)}</div>
       ${this.pushHtml('', s.acPush)}
@@ -2653,7 +2694,13 @@ const App = {
   },
   // on relit le planning à l'ouverture : sinon le client peut voir pendant 20 s
   // un rendez-vous que Giovany vient d'annuler ou de déplacer
-  openMyRdv(){ document.body.style.overflow = 'hidden'; this.set({ myRdvOpen:true }); this.refresh(); },
+  // view : 'compte' = le compte en premier (onglet en haut à droite) ; 'rdv' = les rendez-vous en premier
+  openMyRdv(view){
+    document.body.style.overflow = 'hidden';
+    const v = view === 'compte' ? 'compte' : 'rdv', title = v === 'compte' ? 'Mon compte' : 'Mes rendez-vous', el = document.getElementById('myrdv');
+    el.setAttribute('aria-label', title); el.querySelector('.drawer-title').textContent = title;
+    this.set({ myRdvOpen:true, drawerView:v, acErr:'' }); this.refresh();
+  },
   closeMyRdv(){ document.body.style.overflow = ''; this.set({ myRdvOpen:false }); },
   // déplacer un RDV depuis le panneau : réutilise le mode « déplacement » déjà en place
   moveMine(key){
@@ -2677,7 +2724,10 @@ const App = {
         <button class="myr-cancel" data-act="cancelmine" data-key="${esc(b.key)}">Annuler</button>
       </div>`}
     </div>`;
-    return `<div class="myr-sec">// En cours</div>
+    const top = this.state.drawerView === 'compte' && CFG.PUSH_ENDPOINT;
+    // pas encore de compte ni de rendez-vous : on montre seulement le formulaire
+    if (top && !this.state.account && !up.length && !past.length && !this.myWaits().length) return this.renderAccount();
+    return `${top ? this.renderAccount() : ''}<div class="myr-sec">// En cours</div>
       ${up.length
         ? up.map(b => row(b, false)).join('')
         : `<div class="myr-empty">Aucun rendez-vous à venir.<br><button class="lnk" data-act="myrdvbook">Réserver un créneau</button></div>`}
@@ -2686,7 +2736,7 @@ const App = {
       ${past.length
         ? past.map(b => row(b, true)).join('')
         : `<div class="myr-empty">Aucun rendez-vous passé pour le moment.</div>`}
-      ${this.renderAccount()}`;
+      ${top ? '' : this.renderAccount()}`;
   },
   async cancelManaged(){
     const m = this.state.manage; if (!m || !m.key) return;
@@ -2769,7 +2819,7 @@ const App = {
   // sous la réservation : simple accès au panneau (le détail vit dans « Mes rendez-vous »)
   renderMyBookings(){
     if (!(this.state.myBookings || []).length && !this.myWaits().length)
-      return CFG.PUSH_ENDPOINT ? `<button class="myb-open" data-act="openmyrdv">Mon compte</button>` : '';
+      return CFG.PUSH_ENDPOINT ? `<button class="myb-open" data-act="openmyrdv" data-view="compte">Mon compte</button>` : '';
     const n = this.myUpcoming().length;
     return `<button class="myb-open" data-act="openmyrdv">Mes rendez-vous / Mon compte${
       n ? `<span class="nav-badge" style="display:inline-flex">${n}</span>` : ''}</button>`;
@@ -2816,6 +2866,15 @@ const App = {
     const h = document.getElementById('navHistorique'); if (h) h.style.display = disp;
     const cl = document.getElementById('navClients'); if (cl) cl.style.display = disp;
     const m = document.getElementById('navModifs');   if (m) m.style.display = disp;
+    // onglet compte : invitation à créer un compte, ou prénom du client connecté
+    const ac = document.getElementById('navAccount'), who = this.state.account;
+    if (ac){
+      ac.style.display = CFG.PUSH_ENDPOINT ? '' : 'none';
+      ac.setAttribute('aria-label', who ? 'Mon compte (' + who.first + ')' : 'Créer mon compte ou me connecter');
+      document.getElementById('navAccTxt').innerHTML = who
+        ? `<span class="na-lg"><span class="na-name">${esc(who.first)}</span><span class="na-sub">Mon compte</span></span><span class="na-sm">${esc(who.first)}</span>`
+        : '<span class="na-lg">Créer mon compte<span class="na-sub">Connexion</span></span><span class="na-sm">Compte</span>';
+    }
     // « Mes RDV » : visible dès que le client a réservé au moins une fois sur cet appareil,
     // avec une pastille rouge indiquant le nombre de rendez-vous en cours
     const n = document.getElementById('navMyRdv');
@@ -3881,7 +3940,7 @@ function onResClick(e){
   else if (act === 'waitremove')  App.removeWaiter(t.dataset.code);
   else if (act === 'cancelmine') App.cancelMine(t.dataset.key);
   else if (act === 'movemine')   App.moveMine(t.dataset.key);
-  else if (act === 'openmyrdv')  App.openMyRdv();
+  else if (act === 'openmyrdv')  App.openMyRdv(t.dataset.view);
   else if (act === 'closemyrdv') App.closeMyRdv();
   else if (act === 'myrdvbook')  { App.closeMyRdv(); App.scrollToRes(); }
   else if (act === 'edittime')   { const k = t.dataset.key, u = k.indexOf('_');
@@ -4012,6 +4071,8 @@ document.getElementById('barberToggle').addEventListener('click', () => {
 (function(){
   const nav = document.getElementById('navMyRdv');
   if (nav) nav.addEventListener('click', (e) => { e.preventDefault(); App.openMyRdv(); });
+  const acc = document.getElementById('navAccount');
+  if (acc) acc.addEventListener('click', () => App.openMyRdv('compte'));
   const back = document.getElementById('myrdvBack');
   if (back) back.addEventListener('click', () => App.closeMyRdv());
   document.addEventListener('keydown', (e) => {
