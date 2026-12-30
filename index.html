@@ -638,6 +638,16 @@
   .cfm-no:hover{background:var(--ink);color:#0d0d0d}
   .cfm-yes{background:#c75d5d;border:var(--bw) solid #c75d5d;color:#fff;font-weight:700}
   .cfm-yes:hover{background:#b34a4a}
+  .cfm-box .btn-chrome{width:100%;margin-bottom:12px}
+  #askPush .cfm-back{z-index:9990}
+  #askPush .cfm-note{font-size:13px;color:var(--mut)}
+  /* offre envoyée à tous les clients (Giovany) */
+  .pm{border:var(--bw) solid var(--line);padding:18px 16px;margin-bottom:22px;font-family:'Space Mono',monospace;font-size:13px;line-height:1.7;color:var(--mut)}
+  .pm b{color:var(--ink)}
+  .pm textarea.bfield{min-height:104px;resize:vertical;line-height:1.5}
+  .pm-prev{background:var(--panel2);border-radius:14px;padding:13px 15px;margin:8px 0 16px;font-family:system-ui,sans-serif;font-size:14px;line-height:1.4;color:var(--ink);overflow-wrap:anywhere;white-space:pre-line}
+  .pm-prev b{display:block}
+  .pm-old{border-top:var(--bw) solid var(--line);padding:10px 0;overflow-wrap:anywhere}
   .blegend{display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:18px;padding-top:16px;border-top:var(--bw) solid var(--line);font-family:'Space Mono',monospace;font-size:10.5px;color:var(--mut)}
   .blegend span{display:flex;align-items:center;gap:7px}
   .blegend i{width:11px;height:11px;border-radius:2px;display:inline-block}
@@ -925,6 +935,7 @@
 </div>
 
 <!-- ============================ MES RENDEZ-VOUS (client) ============================ -->
+<div id="askPush"></div>
 <div id="myrdvBack" class="drawer-back"></div>
 <aside id="myrdv" class="drawer" aria-label="Mes rendez-vous">
   <div class="drawer-bar">
@@ -1421,7 +1432,8 @@ const App = {
     contacts:null, contactsAsk:false,
     waitOpen:false, waitPart:'all', waitDone:null, otpFor:'book',
     account:null, guest:false, acMode:'new', acStep:'', acWhy:'new', acEmail:'', acPass:'', acSee:false, acKey:'', acMayset:'', acCode:'', acFirst:'', acLast:'', acPhone:'', acToken:'', acChallenge:'', acErr:'', acBusy:false, acPush:'', acDel:false, acFresh:false,
-    instOs:'', pushNo:false,
+    instOs:'', pushNo:false, askPush:false, acOffers:'',
+    pm:null, reach:0, promos:[],
     clientsOpen:false, clients:null, cnames:{}, clQ:'', clF:'all', clId:'', clName:'', clMsg:'',
     exDate:'', exFrom:'', exTo:'',
     myWaits:[], offer:null, waiters:null,
@@ -1860,7 +1872,7 @@ const App = {
   // au démarrage : compte mémorisé, et code en cours de saisie (l'iPhone recharge souvent l'app quand on va lire son email)
   async acInit(){
     const s = this.state;
-    try { s.account = JSON.parse(localStorage.getItem('bs_account') || 'null'); s.acPush = localStorage.getItem('bs_ac_push') || ''; } catch(e){}
+    try { s.account = JSON.parse(localStorage.getItem('bs_account') || 'null'); s.acPush = localStorage.getItem('bs_ac_push') || ''; s.acOffers = localStorage.getItem('bs_ac_offers') || ''; } catch(e){}
     // déjà venu avec un compte, ou app ouverte depuis l'écran d'accueil (l'iPhone n'y reprend pas la connexion de Safari)
     try { if (localStorage.getItem('bs_ac_known') || this.standalone()) s.acMode = 'login'; } catch(e){}
     try {
@@ -1875,8 +1887,44 @@ const App = {
     if (!s.account || s.account.token !== token) return;
     if (r.ok){ this.acStore(token, r.account); this.render(); }
     else if (r.status === 401) this.acForget();
-    if (s.acPush && s.account) this.acSyncPush();
+    if (s.acPush && s.account) await this.acSyncPush();
+    this.askForPush();
   },
+  /* fenêtre « Activez les notifications » : juste après la création du compte ou la connexion (now), puis au plus
+     une fois toutes les 2 semaines. Jamais sur iPhone hors app installée : Apple n'y autorise rien. */
+  askForPush(now){
+    const s = this.state;
+    if (!s.account || (s.acPush && s.acOffers) || this.iosBrowser() || !this.canWaitPush()) return;
+    try {
+      if (!now && (location.search || s.barberAuthed || Date.now() - (+localStorage.getItem('bs_ask_push') || 0) < 14 * 864e5)) return;
+      localStorage.setItem('bs_ask_push', String(Date.now()));
+    } catch(e){}
+    this.set({ askPush:true, acErr:'' });
+  },
+  renderAsk(){
+    const s = this.state;
+    if (!s.askPush || !s.account) return '';
+    const on = s.acPush && s.acOffers === '1';
+    return `<div class="cfm-back"><div class="cfm-box" role="dialog" aria-modal="true" aria-label="Notifications">
+        <div class="cfm-title">${on ? 'C’est activé' : 'Recevez les offres'}</div>
+        ${on ? '<p class="cfm-note">Vous recevrez les offres de Blade Society et les places qui se libèrent.</p>'
+          : s.pushNo ? this.pushHtml('', '')
+          : `<p class="cfm-note">Activez les notifications pour recevoir les offres de Blade Society et les places qui se libèrent. Vous pourrez arrêter les offres dans « Mon compte ».</p>
+        ${s.acErr ? `<div class="err">! ${esc(s.acErr)}</div>` : ''}<button class="btn-chrome" data-act="waitpush" data-code="">Activer les notifications</button>`}
+        <div class="cfm-acts"><button class="cfm-no" data-act="askclose">${on ? 'Fermer' : 'Plus tard'}</button></div>
+      </div></div>`;
+  },
+  async acOffersToggle(){                               // accepter ou arrêter les offres, sans toucher aux places libérées
+    const s = this.state, want = s.acOffers !== '1';
+    try {
+      const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+      if (!sub) throw new Error('sub');
+      const r = await this.acApi('push', { token:s.account.token, sub, offers:want });
+      if (!r.ok) throw new Error('push');
+      this.saveOffers(want); this.set({ acErr:'' });
+    } catch(e){ this.set({ acErr:'Changement impossible pour le moment. Réessayez.' }); }
+  },
+  saveOffers(on){ this.state.acOffers = on ? '1' : '0'; try { localStorage.setItem('bs_ac_offers', this.state.acOffers); } catch(e){} },
   // le mot de passe ne quitte pas l'appareil : on envoie une clé calculée à partir de lui (le calcul prend moins d'une seconde)
   async acDerive(email, pass){
     const te = new TextEncoder();
@@ -1954,6 +2002,7 @@ const App = {
     }
     this.acStore(token, r.account);
     this.set({ acBusy:false, acStep:'', acToken:'', acMayset:'', acKey:'', acPass:'', acSee:false, guest:false, error:'', acFresh: s.acFresh || (fresh && s.acWhy === 'new') });
+    if (fresh) this.askForPush(true);
   },
   async acLogin(){
     const s = this.state, email = s.acEmail.trim();
@@ -1967,11 +2016,12 @@ const App = {
     if (!r.ok){ this.set({ acBusy:false, acErr: r.status === 401 ? 'Email ou mot de passe incorrect.' : r.status === 429 ? 'Trop d’essais. Réessayez dans une heure, ou touchez « Mot de passe oublié ».' : 'Connexion impossible. Réessayez.' }); return; }
     this.acStore(r.token, r.account);
     this.set({ acBusy:false, acStep:'', acPass:'', acSee:false, guest:false, error:'' });
+    this.askForPush(true);
   },
   acEdit(){ const a = this.state.account; if (a) this.set({ acStep:'profile', acFirst:a.first, acLast:a.last, acPhone:a.phone, acErr:'' }); },
   acForget(){
-    try { ['bs_account', 'bs_ac_push', 'bs_ac_wait'].forEach(k => localStorage.removeItem(k)); } catch(e){}
-    this.set({ account:null, acPush:'', acMode:'login', acStep:'', acPass:'', acKey:'', acMayset:'', acToken:'', acFresh:false, acEmail:'', acCode:'', acFirst:'', acLast:'', acPhone:'', acErr:'', acDel:false });
+    try { ['bs_account', 'bs_ac_push', 'bs_ac_offers', 'bs_ac_wait'].forEach(k => localStorage.removeItem(k)); } catch(e){}
+    this.set({ account:null, acPush:'', acOffers:'', askPush:false, acMode:'login', acStep:'', acPass:'', acKey:'', acMayset:'', acToken:'', acFresh:false, acEmail:'', acCode:'', acFirst:'', acLast:'', acPhone:'', acErr:'', acDel:false });
   },
   async acLogout(){                                     // cet appareil ne doit plus recevoir les notifications du compte
     const a = this.state.account;
@@ -2061,25 +2111,27 @@ const App = {
         </div>${go}
         ${CFG.PUSH_ENDPOINT ? `<div class="otp-links"><button class="lnk" data-act="acUse">Me connecter ou créer un compte</button></div>` : ''}`;
     if (a && !s.acStep) return `<div class="ac-id"><b>${esc(a.first)} ${esc(a.last)}</b><br>${esc(a.phone)}<br>${esc(a.email)}</div>${go}
-        <div class="otp-links"><button class="lnk" data-act="acEdit">Modifier mes infos</button><button class="lnk" data-act="acLogout">Ce n’est pas moi</button></div>${s.acFresh ? this.installHtml() : ''}`;
+        <div class="otp-links"><button class="lnk" data-act="acEdit">Modifier mes infos</button><button class="lnk" data-act="acLogout">Ce n’est pas moi</button></div>${s.acFresh ? (this.iosBrowser() ? this.pushHtml('', '') : this.installHtml()) : ''}`;
     return `${err}${this.acHtml()}${a ? '' : `<button class="ghost ac-guest" data-act="acGuest">Continuer sans compte</button>${s.acMode === 'new' && !s.acStep ? this.installHtml() : ''}`}`;
   },
   // iPhone / iPad hors app installée : Apple y interdit les notifications
   iosBrowser(){ return this.isIos() && !this.standalone(); },
   pushHtml(code, on){
     const s = this.state;
-    if (on) return `<p>Notifications activées sur cet appareil.</p>`;
-    if (this.iosBrowser()) return this.installHtml(`Vous serez prévenu par email. Pour recevoir <b>aussi une notification</b> sur iPhone, Apple demande d’ajouter d’abord l’icône à l’écran d’accueil.`)
-      .replace('votre mot de passe.', 'votre mot de passe. Touchez « Mon compte » sous le planning, puis « Activer les notifications ».');
+    if (on) return `<p>Notifications activées sur cet appareil.</p>${s.account && !code ? `<p>Offres de Blade Society : <b>${s.acOffers === '1' ? 'activées' : 'arrêtées'}</b>. <button class="lnk" data-act="acOffersToggle">${s.acOffers === '1' ? 'Ne plus les recevoir' : 'Les recevoir'}</button></p>` : ''}`;
+    if (this.iosBrowser()) return this.installHtml(code ? `Vous serez prévenu par email. Pour recevoir <b>aussi une notification</b> sur iPhone, Apple demande d’ajouter d’abord l’icône à l’écran d’accueil.`
+      : `<b>Dernière étape pour recevoir les offres</b> et les places qui se libèrent&nbsp;: sur iPhone, Apple demande d’ajouter d’abord l’icône à l’écran d’accueil.`)
+      .replace('votre mot de passe.', 'votre mot de passe, puis touchez <b>Activer les notifications</b>.');
     if (s.pushNo || ('Notification' in window && Notification.permission === 'denied')){
       const how = this.isIos() ? 'Réglages de l’iPhone, puis Notifications, puis Blade Society, puis « Autoriser les notifications ».'
         : !/Android/.test(navigator.userAgent) ? 'Cliquez sur l’icône à gauche de l’adresse du site, puis autorisez les notifications.'
         : this.standalone() ? 'Réglages du téléphone, puis Applications, puis Blade Society, puis Notifications, puis « Autoriser ».'
         : 'Touchez l’icône à gauche de l’adresse du site, puis Autorisations, puis Notifications, puis « Autoriser ». Vérifiez aussi que les notifications de Chrome sont autorisées dans les réglages du téléphone.';
-      return `<div class="ios-help"><b>Vous serez prévenu par email.</b><br>Les notifications sont bloquées sur cet appareil. Pour les recevoir en plus :<br>${how}<br>En navigation privée, elles ne fonctionnent pas.
+      return `<div class="ios-help">${code ? '<b>Vous serez prévenu par email.</b><br>' : ''}Les notifications sont bloquées sur cet appareil. Pour les recevoir${code ? ' en plus' : ''} :<br>${how}<br>En navigation privée, elles ne fonctionnent pas.
         <div class="otp-links" style="margin-top:10px"><button class="lnk" data-act="waitpush" data-code="${esc(code)}">C’est fait, réessayer</button></div></div>`;
     }
-    return this.canWaitPush() ? `<button class="btn-chrome" data-act="waitpush" data-code="${esc(code)}" style="margin-bottom:12px">Activer les notifications</button>` : '';
+    if (!this.canWaitPush()) return code ? '' : '<p>Ce navigateur ne permet pas les notifications. Pour recevoir les offres, ouvrez bladesociety.fr dans Chrome.</p>';
+    return `${s.account ? '<p>Recevez les offres de Blade Society et les places qui se libèrent. Vous pourrez arrêter les offres dans « Mon compte ».</p>' : ''}<button class="btn-chrome" data-act="waitpush" data-code="${esc(code)}" style="margin-bottom:12px">Activer les notifications</button>`;
   },
   renderAccount(){
     const s = this.state, a = s.account;
@@ -2178,12 +2230,13 @@ const App = {
         const reg = await navigator.serviceWorker.ready, a = this.state.account;
         const sub = await reg.pushManager.getSubscription()
           || await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: urlB64ToU8(CFG.VAPID_PUBLIC_KEY) });
-        const r = a ? await this.acApi('push', { token:a.token, sub }) : await this.waitApi('push', { code, sub });
+        const offers = !silent || this.state.acOffers === '1';     // réactivation automatique : on garde le choix déjà fait
+        const r = a ? await this.acApi('push', { token:a.token, sub, offers }) : await this.waitApi('push', { code, sub });
         if (!r.ok) throw new Error('push');
-        if (a){ this.state.acPush = sub.endpoint; try { localStorage.setItem('bs_ac_push', sub.endpoint); } catch(e){} }
+        if (a){ if (!silent) this.saveOffers(true); this.state.acPush = sub.endpoint; try { localStorage.setItem('bs_ac_push', sub.endpoint); } catch(e){} }
         else this.storeWaits((this.state.myWaits || []).map(w => w.code === code ? Object.assign({}, w, { push:true }) : w));
       }
-    } catch(e){ error = 'Notification impossible sur cet appareil. Vous serez prévenu par email.'; }
+    } catch(e){ error = 'Notification impossible sur cet appareil.' + (code ? ' Vous serez prévenu par email.' : ''); }
     this._pushBusy = false;
     this.set(code ? { error: silent ? '' : error } : { acErr: silent ? '' : error });
   },
@@ -2340,7 +2393,7 @@ const App = {
   async loadClients(){
     if (!CFG.PUSH_ENDPOINT || !this.state.barberAuthed) return;
     const r = await this.barberApi('/clients', {});
-    if (r.ok) this.soft({ clients:r.accounts, cnames:r.names || {} });
+    if (r.ok) this.soft({ clients:r.accounts, cnames:r.names || {}, reach:r.reach || 0, promos:r.promos || [] });
     else if (!this.state.clients) this.soft({ clMsg:'Comptes clients indisponibles pour le moment.' });
   },
   openClients(){
@@ -2417,9 +2470,58 @@ const App = {
     const all = this.book().list;
     if (!s.clients && !s.clMsg) return '<div class="hist-empty">Chargement des clients…</div>';
     const tab = (f, l, n) => `<button class="hist-tab${s.clF === f ? ' on' : ''}" data-act="clfilter" data-f="${f}">${l}<span>${n}</span></button>`;
-    return `${note}<input class="cl-q" type="search" data-act="clq" value="${esc(s.clQ)}" placeholder="Nom, téléphone ou email" aria-label="Rechercher un client">
+    return `${note}${this.renderPromo()}<input class="cl-q" type="search" data-act="clq" value="${esc(s.clQ)}" placeholder="Nom, téléphone ou email" aria-label="Rechercher un client">
       <div class="hist-tabs">${tab('all', 'Tous', all.length)}${tab('ac', 'Avec un compte', all.filter(c => c.since).length)}</div>
       <div id="clList">${this.clientRows()}</div>`;
+  },
+  /* ---- offre en notification à tous les clients qui l'acceptent ---- */
+  renderPromo(){
+    const s = this.state, p = s.pm, n = s.reach, who = (x) => `${x} client${x > 1 ? 's' : ''}`;
+    if (!p) return '<button class="submit" data-act="pmopen" style="margin-bottom:22px">Envoyer une offre à tous</button>';
+    if (p.step === 'done') return `<div class="pm"><b>Offre envoyée à ${who(p.sent)}.</b>
+        <button class="ghost" data-act="pmclose" style="margin-top:14px">Fermer</button></div>`;
+    const prev = `<div class="pm-prev"><b id="pmT">${esc(p.title || 'Titre')}</b><span id="pmB">${esc(p.body || 'Votre message')}</span></div>`;
+    if (p.step === 'run') return `<div class="pm">${prev}<b>Envoi en cours : ${who(p.sent)}.</b><br>Gardez cette page ouverte.</div>`;
+    const err = p.err ? `<div class="err">! ${esc(p.err)}</div>` : '';
+    if (p.step === 'ask') return `<div class="pm">${prev}${err}<p style="margin-bottom:14px">${p.cursor ? `Déjà envoyée à ${who(p.sent)}.` : `<b>${who(n)}</b> ${n > 1 ? 'vont' : 'va'} recevoir cette notification. Une fois envoyée, elle ne peut pas être annulée.`}</p>
+        <button class="submit" data-act="pmsend">${p.cursor ? 'Continuer l’envoi' : 'Envoyer maintenant'}</button>
+        <button class="ghost" data-act="${p.cursor ? 'pmclose' : 'pmback'}" style="margin-top:10px">${p.cursor ? 'Arrêter là' : 'Modifier'}</button></div>`;
+    return `<div class="pm">
+        <label class="blab" for="pmTitle" style="margin-top:0">Titre</label>
+        <input class="bfield" id="pmTitle" data-act="pmtitle" value="${esc(p.title)}" maxlength="50" placeholder="Ex. : -20 % mercredi">
+        <label class="blab" for="pmBody">Message</label>
+        <textarea class="bfield" id="pmBody" data-act="pmbody" maxlength="160" placeholder="Ex. : Sur toutes les coupes, mercredi de 14h à 19h. Touchez pour réserver.">${esc(p.body)}</textarea>
+        <div class="blab">Aperçu</div>${prev}${err}
+        <p style="margin-bottom:14px"><b>${who(n)}</b> ${n > 1 ? 'peuvent' : 'peut'} la recevoir. Il faut avoir un compte et avoir activé les notifications.</p>
+        <button class="submit" data-act="pmnext">Continuer</button>
+        <button class="ghost" data-act="pmclose" style="margin-top:10px">Annuler</button>
+        ${s.promos.length ? `<div class="blab" style="margin-top:24px">Dernières offres</div>${s.promos.slice(0, 5).map(x => `<div class="pm-old"><b>${esc(x.title)}</b><br>${esc(x.body)}<br>${esc(this.shortDate(isoOf(new Date(x.at))))} · ${who(x.sent)}</div>`).join('')}` : ''}
+      </div>`;
+  },
+  promoNext(){
+    const p = this.state.pm;
+    p.err = p.title.trim().length < 2 || p.body.trim().length < 2 ? 'Écrivez un titre et un message.' : !this.state.reach ? 'Aucun client n’a encore activé les notifications.' : '';
+    if (!p.err) p.step = 'ask';
+    this.set({});
+  },
+  // le serveur envoie par petits paquets : on le rappelle jusqu'au dernier
+  async promoSend(){
+    const p = this.state.pm;
+    if (!p || p.step !== 'ask') return;
+    p.id = p.id || Date.now().toString(36); p.step = 'run'; p.err = ''; this.set({});
+    for (let tries = 0;;){
+      const r = await this.barberApi('/promo/send', { id:p.id, title:p.title, body:p.body, cursor:p.cursor, sent:p.sent });
+      if (r.status === 401){ this.state.pm = null; return this.sessionExpired(); }
+      if (!r.ok){
+        if (++tries < 3){ await new Promise(z => setTimeout(z, 1500)); continue; }
+        p.step = 'ask'; p.err = 'Envoi interrompu. Vérifiez votre connexion et réessayez.'; this.set({}); return;
+      }
+      tries = 0; p.sent += r.sent; p.cursor = r.cursor;
+      if (r.done) break;
+      this.set({});
+    }
+    p.step = 'done';
+    this.set({ promos:[{ id:p.id, title:p.title, body:p.body, at:Date.now(), sent:p.sent }].concat(this.state.promos) });
   },
   renderClient(note){
     const s = this.state, c = this.book().list.find(x => x.id === s.clId);
@@ -3730,6 +3832,7 @@ const App = {
     const page = (id, on, html) => { const el = document.getElementById(id); if (!el) return; el.classList.toggle('open', on); put(id + 'Content', on ? html() : ''); };
     const s = this.state;
     put('resCard', this.renderCard());
+    put('askPush', this.renderAsk());
     put('myBookings', this.renderMyBookings());
     page('planning', s.planningOpen, () => this.renderBarber());
     page('modifs', s.modifsOpen, () => this.renderModifs());
@@ -3756,7 +3859,7 @@ function onResClick(e){
   else if (act === 'otpCancel') { App.set({ otpStep:false, otpCode:'', otpError:'', error:'', submitting:false }); if (!App.state.guest) App.acEdit(); }
   else if (act === 'reset')   App.reset();
   else if (act === 'ics')     App.addToCalendar();
-  else if (['acCreate','acLogin','acReset','acSendCode','acVerify','acSave','acEdit','acLogout','acDelete','instGo','addExtra'].indexOf(act) >= 0) { if (!App.state.acBusy) App[act](); }
+  else if (['acCreate','acLogin','acReset','acSendCode','acVerify','acSave','acEdit','acLogout','acDelete','instGo','addExtra','acOffersToggle'].indexOf(act) >= 0) { if (!App.state.acBusy) App[act](); }
   else if (act === 'acBack')  { try { localStorage.removeItem('bs_ac_wait'); } catch(e){} App.set({ acStep: App.state.acStep === 'code' && App.state.acWhy === 'reset' ? 'reset' : '', acErr:'', acMayset:'', acKey:'' }); }
   else if (act === 'acMode')  App.set({ acMode:t.dataset.m, acErr:'' });
   else if (act === 'acSee')   App.set({ acSee:!App.state.acSee });
@@ -3770,6 +3873,7 @@ function onResClick(e){
   else if (act === 'waitpart')    App.set({ waitPart:t.dataset.part });
   else if (act === 'waitjoin')    App.confirmWait();
   else if (act === 'waitpush')    App.enableWaitPush(t.dataset.code);
+  else if (act === 'askclose')    App.set({ askPush:false, acErr:'' });
   else if (act === 'waitleave')   App.leaveWait(t.dataset.code);
   else if (act === 'offeraccept') App.acceptOffer();
   else if (act === 'offerdecline') App.declineOffer();
@@ -3894,7 +3998,7 @@ function onResChange(e){
 }
 // écoute les mêmes actions sur la zone client (#reserver), l'overlay planning (#planning)
 // et le panneau « Mes rendez-vous » (#myrdv) — tous trois sont hors de #reserver
-['reserver','planning','myrdv'].forEach(function(id){
+['reserver','planning','myrdv','askPush'].forEach(function(id){
   const el = document.getElementById(id); if (!el) return;
   el.addEventListener('click', onResClick);
   el.addEventListener('input', onResInput);
@@ -3972,9 +4076,16 @@ document.getElementById('navClients').addEventListener('click', (e) => { e.preve
     else if (act === 'clback')   App.set({ clId:'', clMsg:'' });
     else if (act === 'clfilter') App.set({ clF:t.dataset.f });
     else if (act === 'clsave')   App.saveClientName();
+    else if (act === 'pmopen')   App.set({ pm:{ step:'', title:'', body:'', err:'', id:'', cursor:'', sent:0 } });
+    else if (act === 'pmclose')  App.set({ pm:null });
+    else if (act === 'pmback')   { App.state.pm.step = ''; App.set({}); }
+    else if (act === 'pmnext')   App.promoNext();
+    else if (act === 'pmsend')   App.promoSend();
   });
   el.addEventListener('input', (e) => {
     if (e.target.dataset.act === 'clname') App.state.clName = e.target.value;
+    if (e.target.dataset.act === 'pmtitle'){ App.state.pm.title = e.target.value; document.getElementById('pmT').textContent = e.target.value || 'Titre'; }
+    if (e.target.dataset.act === 'pmbody'){ App.state.pm.body = e.target.value; document.getElementById('pmB').textContent = e.target.value || 'Votre message'; }
     if (e.target.dataset.act === 'clq'){ App.state.clQ = e.target.value; document.getElementById('clList').innerHTML = App.clientRows(); }
   });
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.dataset.act === 'clname') App.saveClientName(); });
@@ -4017,6 +4128,7 @@ if (location.hash === '#planning') App.openPlanning();
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('message', (e) => {
     if (e.data && e.data.action === 'open-planning') App.openPlanning();
+    if (e.data && e.data.action === 'open-booking'){ App.closeMyRdv(); App.scrollToRes(); }
     if (e.data && e.data.action === 'open-offer' && e.data.code) App.openOffer(e.data.code);
   });
 }

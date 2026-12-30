@@ -141,7 +141,14 @@ export default {
       if (url.pathname === '/clients' && req.method === 'POST') {
         const { pw } = await req.json();
         if (!(await isBarber(pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
-        return reply({ ok: true, accounts: await acList(env), names: JSON.parse((await env.SUBS.get('cnames')) || '{}') }, 200, cors);
+        return reply({ ok: true, accounts: await acList(env), names: JSON.parse((await env.SUBS.get('cnames')) || '{}'),
+          reach: await promoReach(env), promos: JSON.parse((await env.SUBS.get('promos')) || '[]') }, 200, cors);
+      }
+      /* Offre envoyée en notification à tous les comptes qui l'acceptent (voir promoSend). */
+      if (url.pathname === '/promo/send' && req.method === 'POST') {
+        const b = await req.json();
+        if (!(await isBarber(b.pw, env))) return reply({ error: 'unauthorized' }, 401, cors);
+        return await promoSend(b, env, cors);
       }
       /* Nom interne {pw, id, name} : visible par Giovany seulement ; vide = on revient au nom donné par le client. */
       if (url.pathname === '/clients/rename' && req.method === 'POST') {
@@ -686,7 +693,8 @@ async function isBarber(auth, env) {
    - KV "ak:<id>" = empreinte du mot de passe. Le mot de passe ne quitte jamais le téléphone : le site
      envoie une clé dérivée (PBKDF2, 310 000 tours), que l'on signe encore ici avec le secret du Worker.
      Le calcul lourd est fait par le téléphone car le Worker gratuit est limité à 10 ms.
-   - KV "ap:<id>" = appareils à notifier (3 max).
+   - KV "ap:<id>" = appareils à notifier (3 max). o:1 = cet appareil accepte aussi les offres ;
+     métadonnée {o} = nombre d'appareils qui les acceptent.
    - Le code n'est stocké nulle part : le site garde un « défi » signé que le serveur recalcule.
    ===================================================================== */
 const AC_CODE_MIN  = 10;                    // validité d'un code (minutes)
@@ -730,7 +738,7 @@ async function extraGet(env) {               // {"aaaa-mm-jj": ["19:30"]}, jours
   return map;
 }
 const acSubs = async (env, id) => JSON.parse((await env.SUBS.get('ap:' + id)) || '[]');
-const acSubsPut = (env, id, l) => l.length ? env.SUBS.put('ap:' + id, JSON.stringify(l.slice(0, 3)), { expirationTtl: AC_TTL_S }) : env.SUBS.delete('ap:' + id);
+const acSubsPut = (env, id, l) => l.length ? env.SUBS.put('ap:' + id, JSON.stringify(l.slice(0, 3)), { expirationTtl: AC_TTL_S, metadata: { o: l.slice(0, 3).filter(x => x.o).length } }) : env.SUBS.delete('ap:' + id);
 function cleanSub(s) {                       // abonnement de notification valide, ou null
   const k = (s && s.keys) || {};
   return s && isPushEndpoint(s.endpoint) && /^[\w-]{80,100}=*$/.test(k.p256dh || '') && /^[\w-]{20,30}=*$/.test(k.auth || '')
@@ -856,11 +864,12 @@ async function accountRoutes(path, req, env, cors) {
     if (b.key) await env.SUBS.put('ak:' + id, await acPass(env, id, b.key), { expirationTtl: AC_TTL_S });
     return reply({ ok: true, account: a }, 200, cors);
   }
-  if (path === '/account/push') {            // {sub} active cet appareil ; {sub, off:true} le retire
+  if (path === '/account/push') {            // {sub, offers} active cet appareil ; {sub, off:true} le retire
     const sub = cleanSub(b.sub);
     if (!sub) return reply({ error: 'bad_request' }, 400, cors);
     if (await over('acw:' + id, 20)) return reply({ error: 'too_many' }, 429, cors);
     const list = (await acSubs(env, id)).filter(x => x.endpoint !== sub.endpoint);
+    if (b.offers === true) sub.o = 1;
     await acSubsPut(env, id, b.off ? list : [sub].concat(list));
     return reply({ ok: true }, 200, cors);
   }
@@ -871,6 +880,57 @@ async function accountRoutes(path, req, env, cors) {
     return reply({ ok: true }, 200, cors);
   }
   return reply({ error: 'not found' }, 404, cors);
+}
+
+/* =====================================================================
+   OFFRES DE GIOVANY (notification à tous les comptes qui l'acceptent)
+   Le Worker gratuit est limité en appels : le site de Giovany envoie paquet par paquet en repassant
+   le « cursor » reçu, jusqu'à done:true. Un paquet renvoyé deux fois remplace la même notification (tag).
+   Seule écriture KV : "promos", le journal des 20 dernières offres (au début et à la fin).
+   ===================================================================== */
+const PROMO_BATCH = 10;                      // comptes par paquet (3 appareils max chacun)
+async function promoReach(env) {             // nombre de clients qui recevront une offre
+  let n = 0, cursor;
+  for (let page = 0; page < 10; page++) {
+    const r = await env.SUBS.list({ prefix: 'ap:', cursor });
+    n += r.keys.filter(k => k.metadata && k.metadata.o).length;
+    if (r.list_complete !== false || !r.cursor) break;
+    cursor = r.cursor;
+  }
+  return n;
+}
+async function promoSend(b, env, cors) {
+  const id = String(b.id || ''), title = String(b.title || '').trim().slice(0, 50), body = String(b.body || '').trim().slice(0, 160);
+  if (!/^[a-z0-9]{6,20}$/.test(id) || title.length < 2 || body.length < 2) return reply({ error: 'bad_request' }, 400, cors);
+  const log = async (sent) => {
+    try {
+      const l = JSON.parse((await env.SUBS.get('promos')) || '[]'), old = l.find(x => x.id === id);
+      await env.SUBS.put('promos', JSON.stringify([{ id, title, body, at: (old && old.at) || Date.now(), sent }].concat(l.filter(x => x.id !== id)).slice(0, 20)));
+    } catch (e) {}                           // le journal ne doit jamais bloquer l'envoi
+  };
+  const r = await env.SUBS.list({ prefix: 'ap:', limit: PROMO_BATCH, cursor: b.cursor ? String(b.cursor) : undefined });
+  const payload = JSON.stringify({ title, body, url: '/#reserver', tag: 'offre-' + id });
+  const res = await Promise.all(r.keys.filter(k => k.metadata && k.metadata.o).map(async (k) => {
+    const ac = k.name.slice(3), gone = [];
+    let ok = 0, subs = [];
+    try {
+      subs = await acSubs(env, ac);
+      await Promise.all(subs.filter(x => x.o).map(async (x) => {
+        try {
+          const p = await sendPush(x, payload, env, 86400);       // téléphone éteint : gardée 24 h, pas plus
+          if (p.ok) ok = 1; else if (p.status === 404 || p.status === 410) gone.push(x);
+        } catch (e) {}
+      }));
+      const left = subs.filter(x => gone.indexOf(x) < 0);
+      // plus aucun appareil : vidé puis effacé dans l'heure. L'effacer tout de suite décalerait la suite de la liste.
+      if (gone.length && left.length) await acSubsPut(env, ac, left);
+      else if (gone.length) await env.SUBS.put('ap:' + ac, '[]', { expirationTtl: 3600, metadata: { o: 0 } });
+    } catch (e) {}
+    return ok;
+  }));
+  const sent = res.reduce((a, x) => a + x, 0), done = r.list_complete !== false || !r.cursor;
+  if (!b.cursor || done) await log((parseInt(b.sent, 10) || 0) + sent);
+  return reply({ ok: true, sent, done, cursor: done ? '' : r.cursor }, 200, cors);
 }
 
 /* =====================================================================

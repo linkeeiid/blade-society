@@ -19,6 +19,7 @@ self.addEventListener('push', (e) => {
     vibrate: [120, 60, 120],
     data: { url: data.url || '/' },
   };
+  if (data.tag) options.tag = data.tag;      // même offre reçue deux fois : une seule notification
   e.waitUntil(self.registration.showNotification(title, options));
 });
 
@@ -30,7 +31,7 @@ self.addEventListener('notificationclick', (e) => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     for (const c of all) {                      // app déjà ouverte -> on la focus + ouvre le bon écran
       await c.focus();
-      c.postMessage(offer ? { action: 'open-offer', code: offer } : { action: 'open-planning' });
+      c.postMessage(offer ? { action: 'open-offer', code: offer } : url === '/#reserver' ? { action: 'open-booking' } : { action: 'open-planning' });
       return;
     }
     if (self.clients.openWindow) await self.clients.openWindow(url);   // sinon -> nouvelle fenêtre
